@@ -23,4 +23,10 @@ Mở <http://127.0.0.1:20127/dashboard/providers>. Dùng thư mục `DATA_DIR` r
 
 Kho này chỉ chứa mã nguồn. Nếu cần tích hợp yêu cầu thông tin xác thực, đặt biến môi trường tương ứng theo [.env.example](.env.example) cho tiến trình Vela. Không đưa khóa, cookie, dữ liệu cá nhân hay bản sao lưu vào Git.
 
+## Đóng góp
+
+Bạn có thể báo lỗi, đề xuất tính năng hoặc gửi Pull Request từ bản fork của mình. Xem [hướng dẫn đóng góp](CONTRIBUTING.md) để chạy kiểm thử và gửi thay đổi.
+
+## Giấy phép
+
 Vela kế thừa mã nguồn của 9Router theo [giấy phép MIT](LICENSE). Giữ nguyên thông báo bản quyền của decolua và các tác giả đóng góp.
