@@ -1,8 +1,18 @@
 # Vela 1.0.0
 
-Vela là cổng AI cá nhân chạy trên máy của bạn. Bảng điều khiển tiếng Việt giúp quản lý kết nối, chọn mô hình, theo dõi mức sử dụng và dùng chung một địa chỉ API cho các công cụ lập trình.
+## English
 
-Mỗi mô hình có thể dùng một hồ sơ trợ lý riêng. Dán nội dung Markdown vào ô **AGENTS.md** của hồ sơ, gán mô hình, bật và lưu. Vela không tự đọc tệp trên máy theo tên. **Thư viện kỹ năng** giúp soạn và lưu hướng dẫn dùng lại.
+**Vela’s default catalog lists only AI providers that offer free access.** Vela runs on your computer and gives your coding tools a single API endpoint. Use the Vietnamese dashboard to switch models, track usage, and save separate instructions for each model.
+
+Each provider sets its own free usage limits. Some offer both free and paid models. Connections you add yourself or saved previously may incur charges.
+
+## Tiếng Việt
+
+**Danh mục mặc định của Vela chỉ tổng hợp các nhà cung cấp AI có lựa chọn miễn phí.** Vela chạy trên máy của bạn và cung cấp một địa chỉ API dùng chung cho các công cụ lập trình. Từ bảng điều khiển tiếng Việt, bạn có thể chuyển mô hình, theo dõi mức sử dụng và lưu hướng dẫn riêng cho từng mô hình.
+
+Mỗi nhà cung cấp tự quy định hạn mức miễn phí. Một số nơi có cả mô hình miễn phí và trả phí. Các kết nối bạn tự thêm hoặc đã lưu từ trước có thể phát sinh chi phí.
+
+Để đặt hướng dẫn riêng, dán nội dung Markdown vào ô **AGENTS.md** của hồ sơ trợ lý, gán mô hình, bật và lưu. Vela không tự đọc tệp trên máy theo tên. **Thư viện kỹ năng** giúp soạn và lưu hướng dẫn dùng lại.
 
 ## Mã nguồn
 
