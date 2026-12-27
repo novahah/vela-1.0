@@ -1,0 +1,31 @@
+# Vela 1.0
+
+Vela là cổng AI cá nhân chạy trên máy của bạn. Quản lý kết nối, xem hạn mức và gán hướng dẫn Markdown riêng cho từng mô hình trong một giao diện tiếng Việt.
+
+## Chạy bản tải về
+
+Cài [Node.js](https://nodejs.org/) từ 22.24.0 trở lên. Giải nén toàn bộ gói, không chạy trực tiếp trong cửa sổ xem ZIP.
+
+- **Windows:** nhấp đúp `vela.cmd` hoặc chạy `.\vela.cmd` trong PowerShell.
+- **Linux:** mở thư mục vừa giải nén trong terminal, chạy `./vela`.
+
+Bảng điều khiển mặc định: <http://127.0.0.1:20128/dashboard/providers>. Nếu đang chạy bản khác, hãy đặt thư mục dữ liệu và cổng riêng. Ví dụ Linux: `DATA_DIR="$HOME/.vela-review" ./vela --port 20138`. Ví dụ PowerShell: `$env:DATA_DIR="$env:LOCALAPPDATA\VelaReview"; .\vela.cmd --port 20138`. Không dùng chung thư mục dữ liệu giữa hai tiến trình. Sao lưu dữ liệu trước khi nâng cấp. Dùng `--no-browser` để chạy ở cửa sổ hiện tại và Ctrl+C để dừng.
+
+## Lần đầu sử dụng
+
+1. Vào **Kết nối AI**. Các thẻ **Trò chuyện trên web** mở trang chính thức của ChatGPT, Gemini, Claude và DeepSeek. Chúng không tạo khóa API hay tự đăng nhập. Để dùng trong ứng dụng, chọn dịch vụ ở phần bên dưới và cấu hình theo hướng dẫn.
+2. Chọn **Địa chỉ và khóa API**, sao chép địa chỉ máy chủ và cấu hình vào ứng dụng. Chỉ chia sẻ khóa với ứng dụng tin cậy. Không công khai bảng điều khiển hoặc nhật ký.
+3. Vào **Hồ sơ trợ lý**, bật tính năng, tạo hồ sơ, gán tên đầy đủ `nhà-cung-cấp/mô-hình`, dán hướng dẫn Markdown, bật hồ sơ và lưu. Kiểm tra bằng cuộc trò chuyện mới. Khi chuyển mô hình, Vela loại các khối hướng dẫn cũ khớp nguyên văn với hồ sơ khác đã lưu trong phần chỉ dẫn hệ thống, không xóa câu trả lời trước đó.
+
+4. Trong **Thư viện kỹ năng**, chọn mô hình, nhập khóa Vela nếu máy chủ yêu cầu rồi mô tả kỹ năng. Xem bản nháp và nhờ AI chỉnh lại nếu cần. Chọn **Lưu và bật Auto Skill** để đưa kỹ năng vào thư viện và cho phép Vela chọn khi phù hợp. Không cần tải tệp lên.
+5. Trong **Tiết kiệm token**, có thể bật từng tùy chọn nén kết quả công cụ cũ. Rút gọn có thể làm mất chi tiết; các tùy chọn mới mặc định tắt. Vela không mở đường hầm hay Tailscale. Các tài khoản đã lưu có thể quản lý ở đầu trang Kết nối AI.
+
+**Chi phí:** Danh mục ưu tiên các dịch vụ có lựa chọn miễn phí, kể cả dịch vụ giới hạn lượt. Giá, khu vực và quyền sử dụng tùy nhà cung cấp. Vela không cấp thêm hạn mức hoặc bảo đảm mọi mô hình miễn phí. Kết nối do bạn tự thêm được giữ riêng; nút kiểm tra có thể dùng hạn mức. OpenCode Free và dịch vụ phụ trợ OpenCode Infinite không phải một. Gói này không cài kèm dịch vụ phụ trợ.
+
+## Tự đóng gói
+
+Dùng Linux có Node.js, npm và `bsdtar`. Cài phụ thuộc bằng `npm install`, `npm --prefix cli install` và `npm --prefix tests install`. Chạy `npm --prefix cli run build`, sau đó `node scripts/release/package.mjs`. Kiểm tra bằng `(cd dist && sha256sum -c SHA256SUMS)`. Để chạy nhóm kiểm thử chính: `npm --prefix tests test -- unit/vela-hub.test.js unit/agent-profiles-chat.test.js unit/agents-md-rule.test.js unit/locale-preference.test.js`.
+
+## Giấy phép
+
+Vela kế thừa mã nguồn của 9Router theo [giấy phép MIT](LICENSE). Giữ nguyên thông báo bản quyền của decolua và các tác giả đóng góp. Tên, nhãn hiệu, biểu tượng và thư viện của bên thứ ba thuộc về chủ sở hữu tương ứng.

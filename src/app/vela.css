@@ -1,0 +1,59 @@
+/* Vela: keep the plum palette and glass surfaces from globals.css. */
+.vela-shell {color:var(--color-text-main)}
+.vela-sidebar {display:flex;flex-direction:column;width:min(246px,88vw);height:100%;border:1px solid var(--color-border);border-radius:26px;overflow:hidden}
+.vela-signature,.vela-signature a,.vela-sidebar nav a,.v-head,.v-head>a,.v-meta,.v-toolbar,.v-actions,.v-filters,.v-settings-tabs,.v-filters>div,.v-find,.v-web a,.v-card footer,.v-status,.v-logo {display:flex;align-items:center;gap:10px}
+.vela-signature {margin:14px;padding:12px;border-radius:18px;border:1px solid var(--color-border);background:linear-gradient(125deg,color-mix(in srgb,var(--color-primary) 14%,transparent),transparent);justify-content:space-between}
+.vela-signature a {font-size:22px;letter-spacing:-.04em;font-weight:700}
+.vela-signature small {font:500 11px ui-monospace,monospace;letter-spacing:0;color:var(--color-text-muted)}
+.vela-sidebar nav {padding:0 12px 24px;overflow:auto}
+.vela-sidebar section+section {margin-top:18px}
+.vela-sidebar h2 {color:var(--color-text-muted);font-size:11px;letter-spacing:.08em;font-weight:650;text-transform:uppercase;margin:8px 12px}
+.vela-sidebar nav a {min-height:37px;border-radius:12px;padding:7px 12px;margin:2px 0;font-size:13px;color:var(--color-text-muted);font-weight:500}
+.vela-sidebar nav a:hover,.vela-sidebar nav a[aria-current] {color:var(--color-text-main);font-weight:650}
+.vela-sidebar nav a[aria-current] span {color:var(--color-primary)}
+.vela-sidebar nav a span {font-size:19px}
+.vela-header {padding:10px 16px}
+.vela-header h1 {line-height:1.35}
+.vela-header-actions {max-width:60%}
+.v-hub {display:grid;grid-template-columns:minmax(0,1fr);gap:22px;padding-bottom:24px}
+.v-hub h2 {font-weight:650;font-size:18px}
+.v-hub small,.v-toolbar>div>span,.v-hub section>p {color:var(--color-text-muted);font-size:13px;font-weight:450}
+.v-toolbar,.v-filters,.v-head,.v-meta {justify-content:space-between}
+.v-toolbar,.v-filters,.v-settings-tabs,.v-filters>div,.v-actions,.v-meta,.v-card footer {flex-wrap:wrap}
+.v-toolbar {font-size:14px}
+.v-actions,.v-settings-tabs,.v-filters>div {gap:6px}
+.v-settings-tabs {margin:0 0 12px}
+.v-settings-tabs button,.v-filters button,.v-find {min-height:36px;border-radius:20px;background:var(--color-surface-2);border:1px solid var(--color-border);padding:7px 12px;color:var(--color-text-main);font-size:13px;font-weight:550}
+.v-filters button span {font-size:11px;margin-left:3px;font-variant-numeric:tabular-nums}
+.v-filters button[aria-pressed=true],.v-settings-tabs button[aria-pressed=true] {background:#934d7e;color:white}
+.v-settings-tabs button:hover,.v-filters button:hover {border-color:var(--color-primary)}
+.v-find {gap:6px;flex:1 1 185px;max-width:320px}
+.v-find span {font-size:18px}
+.vela-shell .v-find input {width:100%;min-width:0;outline:none;box-shadow:none;background:none;border:0;padding:0;font-weight:400;color:var(--color-text-main)}
+.v-find:focus-within {outline:2px solid var(--color-primary)}
+.v-web>div,.v-cards {display:grid;gap:12px;margin-top:12px;grid-template-columns:repeat(auto-fill,minmax(min(100%,250px),1fr))}
+.v-web article,.v-card {border-radius:17px;border:1px solid var(--color-border);min-width:0;transition:border-color .15s}
+.v-web article {background:var(--color-surface-2)}
+.v-web article:hover,.v-card:hover {border-color:var(--color-primary)}
+.v-web a,.v-head>a {padding:13px;gap:11px;color:var(--color-text-main);border-radius:14px;font-weight:650;min-width:0;flex:1}
+.v-web a>span:last-child {margin-left:auto;font-size:18px;color:var(--color-text-muted)}
+.v-web article a+a {padding:0 14px 12px;font-size:12px;color:var(--color-text-main)}
+.v-logo {flex:none;justify-content:center;width:36px;height:36px;background:white;border:1px solid var(--color-border);border-radius:11px;color:#3e2339}
+.v-logo img {max-height:28px;object-fit:contain;border-radius:6px}
+.v-card {display:flex;flex-direction:column;justify-content:space-between}
+.v-head {padding-right:16px;flex:1}
+.v-head>a>div {overflow-wrap:anywhere;min-width:0}
+.v-head h3 {font-size:15px;font-weight:650;line-height:1.3}
+.v-head>a>div>span,.v-card footer,.v-meta {font-size:12px;font-weight:500;color:var(--color-text-muted)}
+.v-meta {padding:0 14px 10px}
+.v-card footer {min-height:40px;padding:2px 14px;border-top:1px solid var(--color-border);gap:14px}
+.v-card footer a,.v-card footer>button,.v-empty button {display:inline-flex;align-items:center;color:var(--color-text-main);font-weight:600;min-height:36px}
+.v-card footer a:hover,.v-card footer>button:hover {text-decoration:underline}
+.v-card footer button {margin-left:auto}
+.v-card footer button:disabled {color:var(--color-text-muted)}
+.v-status {gap:6px}
+.v-status:before {content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
+.v-status.ok,.v-status.open {color:var(--color-success)}
+.v-status.error {color:var(--color-danger)}
+.v-empty {padding:22px;background:var(--color-surface-2);border:1px dashed var(--color-border);text-align:center;border-radius:16px;font-size:14px}
+@media(max-width:740px){.v-hub{gap:16px}.v-find{max-width:none;flex-basis:100%;order:-1}.vela-header{padding:6px}.vela-header-actions{max-width:52%}.vela-header-actions>div{min-width:0}.v-filters button,.v-settings-tabs button{font-size:12px;padding:7px 9px}.v-actions button{font-size:12px;padding-inline:10px}}

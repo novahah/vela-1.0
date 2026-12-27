@@ -1,0 +1,17 @@
+{
+  "name": "vela-tests",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Unit and integration tests for Vela",
+  "scripts": {
+    "test": "vitest run --reporter=verbose",
+    "test:watch": "vitest --reporter=verbose"
+  },
+  "devDependencies": {
+    "vitest": "^4.1.12"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

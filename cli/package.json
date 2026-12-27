@@ -1,0 +1,52 @@
+{
+  "name": "vela",
+  "version": "1.0.0",
+  "description": "Vela — Cổng AI cá nhân với hồ sơ trợ lý riêng cho từng mô hình.",
+  "bin": {
+    "vela": "./cli.js"
+  },
+  "files": [
+    "cli.js",
+    "src",
+    "app",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "dev": "nodemon -I --watch cli.js --watch src --watch hooks --ext js,json cli.js",
+    "build": "node scripts/build-cli.js",
+    "pack:cli": "npm run build && npm pack --pack-destination .."
+  },
+  "dependencies": {
+    "enquirer": "^2.4.1",
+    "node-forge": "^1.4.5",
+    "node-machine-id": "^1.1.12",
+    "react": "19.2.4",
+    "react-dom": "19.2.4",
+    "confbox": "^0.2.4"
+  },
+  "engines": {
+    "node": ">=20.18.1"
+  },
+  "keywords": [
+    "vela",
+    "cli",
+    "proxy",
+    "ai",
+    "api"
+  ],
+  "license": "MIT",
+  "devDependencies": {
+    "esbuild": "^0.25.12",
+    "nodemon": "^3.1.14"
+  },
+  "overrides": {
+    "minimatch": "^11.0.12",
+    "brace-expansion": "^5.0.13",
+    "semver@7": "^7.8.6"
+  },
+  "private": true,
+  "optionalDependencies": {
+    "systray2": "2.1.4"
+  }
+}
