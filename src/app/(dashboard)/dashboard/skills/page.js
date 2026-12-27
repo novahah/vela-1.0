@@ -78,6 +78,7 @@ export default function SkillsPage() {
   const t = (en, vi) => locale === "vi" ? vi : en;
   const input = useRef(null);
   const [items, setItems] = useState(null);
+  const [panel, setPanel] = useState("library");
   const [query, setQuery] = useState("");
   const [preview, setPreview] = useState(null);
   const [remove, setRemove] = useState(null);
@@ -116,46 +117,59 @@ export default function SkillsPage() {
   const visible = (items || []).filter(entry => `${entry.name} ${entry.filename} ${entry.kind}`.toLowerCase().includes(query.trim().toLowerCase()));
   return (
     <div data-i18n-skip="true" className="mx-auto max-w-5xl space-y-5 text-text-main">
-      <SkillComposer t={t} busy={!!busy || !items} onSaving={saving => setBusy(saving ? "compose" : "")}
-        onSaved={() => { setQuery(""); setNotice(""); setError(null); setRevision(n => n + 1); }} />
-      <AutoSkillCard key={revision} t={t} busy={!!busy} onSaving={saving => setBusy(saving ? "auto" : "")}
-        onRefresh={() => setRevision(n => n + 1)} />
-      <BrowserCard t={t} preview={setPreview} />
+      <nav className="v-switch" aria-label="Công cụ kỹ năng">
+        {[["library", "Thư viện"], ["compose", "Tạo với AI"], ["auto", "Auto Skill"], ["browser", "Trình duyệt"]].map(([id, label]) => (
+          <button key={id} type="button" aria-pressed={panel === id} aria-controls={`skills-${id}`} onClick={() => setPanel(id)}>{label}</button>
+        ))}
+      </nav>
+      <section id="skills-library" hidden={panel !== "library"}>
       <Card className="space-y-4" padding="sm">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 className="font-semibold">{t("My library", "Thư viện của mình")} <span className="ms-1 text-xs font-normal text-text-muted">{items && `${items.length} / ${MAX_SKILLS}`}</span></h2>
+          <h2 className="font-semibold">{t("My library", "Kỹ năng đã lưu")} <span className="ms-1 text-xs font-normal text-text-muted">{items && `${items.length} / ${MAX_SKILLS}`}</span></h2>
           <Link href="/dashboard/agent-profiles" className="text-sm font-medium text-primary hover:underline">{t("Hồ sơ trợ lý", "Hồ sơ trợ lý")} →</Link>
         </div>
-        <div className={`flex flex-wrap items-center gap-4 rounded-2xl border border-dashed p-5 ${drag ? "border-primary bg-primary/10" : "border-primary/40 bg-primary/5"}`}
+        <div className={`flex flex-wrap items-center gap-2 rounded-xl border border-dashed px-3 py-2 ${drag ? "border-primary bg-primary/10" : "border-primary/40 bg-primary/5"}`}
           onDragOver={e => { e.preventDefault(); setDrag(true); }} onDragLeave={() => setDrag(false)}
           onDrop={e => { e.preventDefault(); setDrag(false); if (items) add(Array.from(e.dataTransfer.files)); }}>
           <div className="min-w-0 flex-1 basis-56">
-            <p className="text-sm font-semibold">{t("Drop skills or MCP configs here", "Kéo thả skill hoặc cấu hình MCP vào đây")}</p>
-            <p className="mt-1 text-xs leading-relaxed text-text-muted">.md · .markdown · .json · {t("Up to 20 files, 1 MiB per upload", "Tối đa 20 tệp, 1 MiB mỗi lần tải lên")}</p>
+            <p className="text-sm font-semibold">{t("Drop skills or MCP configs here", "Thả tệp kỹ năng hoặc MCP tại đây")}</p>
+            <p className="mt-1 text-xs leading-relaxed text-text-muted">.md · .markdown · .json · {t("Up to 20 files, 1 MiB per upload", "Tối đa 20 tệp, tổng 1 MiB")}</p>
           </div>
           <input hidden ref={input} type="file" multiple accept=".md,.markdown,.json" aria-label={t("Choose files", "Chọn tệp")}
             onChange={event => { add(Array.from(event.target.files)); event.target.value = ""; }} />
           <Button icon="upload_file" disabled={!!busy || !items} loading={busy === "upload"} onClick={() => input.current.click()}>{t("Upload", "Tải lên")}</Button>
         </div>
-        <p className="text-xs leading-relaxed text-text-muted">{t("Vela stores uploads locally. Only enable trusted Markdown without secrets. Uploading MCP configs does not run them.", "Vela lưu tệp cục bộ. Chỉ bật skill Markdown tin cậy, không chứa thông tin bí mật. Tải cấu hình MCP lên không tự chạy lệnh.")}</p>
+        <p className="text-xs leading-relaxed text-text-muted">{t("Vela stores uploads locally. Only enable trusted Markdown without secrets. Uploading MCP configs does not run them.", "Chỉ bật kỹ năng tin cậy, không chứa bí mật. Tệp lưu trên máy, MCP không tự chạy.")}</p>
         {error && <div className="flex flex-wrap items-center gap-2"><p role="alert" className="text-sm text-danger">{errorMessage(error, t)}</p>
           <Button variant="secondary" size="sm" icon="refresh" disabled={!!busy} onClick={() => { setError(null); setRevision(n => n + 1); }}>{t("Refresh", "Tải lại")}</Button></div>}
         {notice && !error && <p role="status" className="text-sm text-emerald-700 dark:text-emerald-300">{notice === "upload" ? t("Added to your library.", "Đã thêm vào thư viện.") : t("Removed from your library.", "Đã xóa khỏi thư viện.")}</p>}
         {items === null && !error && <p role="status" className="text-sm text-text-muted">{t("Loading…", "Đang tải…")}</p>}
-        {items?.length === 0 && <p className="py-4 text-center text-sm text-text-muted">{t("Your library is empty. Create a skill above or upload a file.", "Thư viện còn trống. Tạo skill ở trên hoặc tải tệp lên.")}</p>}
+        {items?.length === 0 && <p className="py-4 text-center text-sm text-text-muted">{t("Your library is empty. Create a skill above or upload a file.", "Chưa có kỹ năng. Chọn “Tạo với AI” hoặc tải tệp lên.")}</p>}
         {items?.length > 0 && <>
           <Input type="search" icon="search" aria-label={t("Search library", "Tìm trong thư viện")} placeholder={t("Search by name or type…", "Tìm theo tên hoặc loại…")} value={query} onChange={event => setQuery(event.target.value)} />
           {!visible.length && <p className="text-sm text-text-muted">{t("No matching files.", "Không tìm thấy tệp phù hợp.")}</p>}
           <ul className="divide-y divide-border">{visible.map(entry => (
-            <li key={entry.id} className="flex items-center gap-3 py-3">
+            <li key={entry.id} className="flex items-center gap-2 py-2">
               <span className="w-12 shrink-0 rounded-lg bg-primary/10 py-1 text-center text-xs font-semibold text-primary">{entry.kind === "mcp" ? "MCP" : "Skill"}</span>
               <div className="min-w-0 flex-1"><h3 className="truncate text-sm font-semibold" title={entry.name}>{entry.name}</h3><p className="truncate text-xs text-text-muted">{entry.filename}</p></div>
-              <Button variant="secondary" size="sm" disabled={!!busy} onClick={() => act("view", async () => setPreview(await loadItem(entry.id)))}>{t("View", "Xem")}</Button>
-              <Button variant="ghost" size="sm" icon="delete" disabled={!!busy} aria-label={`${t("Delete", "Xóa")} ${entry.name}`} onClick={() => setRemove(entry)} />
+              <Button variant="secondary" disabled={!!busy} onClick={() => act("view", async () => setPreview(await loadItem(entry.id)))}>{t("View", "Xem")}</Button>
+              <Button variant="ghost" className="min-h-10 min-w-10 px-2" icon="delete" disabled={!!busy} aria-label={`${t("Delete", "Xóa")} ${entry.name}`} onClick={() => setRemove(entry)} />
             </li>
           ))}</ul>
         </>}
       </Card>
+      </section>
+      <section id="skills-compose" hidden={panel !== "compose"}>
+        <SkillComposer t={t} busy={!!busy || !items} onSaving={saving => setBusy(saving ? "compose" : "")}
+        onSaved={() => { setQuery(""); setNotice(""); setError(null); setRevision(n => n + 1); }} />
+      </section>
+      <section id="skills-auto" hidden={panel !== "auto"}>
+        <AutoSkillCard key={revision} t={t} busy={!!busy} onSaving={saving => setBusy(saving ? "auto" : "")}
+        onRefresh={() => setRevision(n => n + 1)} />
+      </section>
+      <section id="skills-browser" hidden={panel !== "browser"}>
+        <BrowserCard t={t} preview={setPreview} />
+      </section>
       {preview && <Modal isOpen onClose={() => setPreview(null)} title={preview.name} size="full"
         footer={<><CopyButton value={preview.text} t={t} label={t("Copy content", "Sao chép nội dung")} /><Button icon="download" onClick={() => download(preview)}>{t("Download", "Tải xuống")}</Button></>}>
         <p className="mb-3 text-sm text-text-muted">{preview.kind === "mcp" ? t("Review the command or URL, then merge this configuration in a compatible MCP client. Uploading does not connect it.", "Kiểm tra lệnh hoặc URL rồi thêm cấu hình vào ứng dụng hỗ trợ MCP. Tải lên không tự kết nối công cụ.") : t("Open Hồ sơ trợ lý to append this to a profile or to global rules.", "Mở Hồ sơ trợ lý để thêm vào hồ sơ hoặc quy tắc chung.")}</p>

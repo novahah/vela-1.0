@@ -31,6 +31,7 @@ export default function ProvidersPage() {
   const [busy, setBusy] = useState("");
   const [query, setQuery] = useState("");
   const [group, setGroup] = useState("all");
+  const [more, setMore] = useState("");
   const [modal, setModal] = useState("");
   const [report, setReport] = useState(null);
   const notify = useNotificationStore();
@@ -92,18 +93,20 @@ export default function ProvidersPage() {
   if (error) return <div role="alert" className="v-empty">Không tải được kết nối. <Button onClick={() => load()}>Thử lại</Button></div>;
   if (!data) return <CardSkeleton />;
   return <div className="v-hub">
-    <div className="v-toolbar">
-      <div><strong>{cards.filter(c => c.stats.total).length} dịch vụ đã cấu hình</strong><span> · {cards.filter(c => c.state === "error").length} có lỗi</span></div>
-      <div className="v-actions">
-        <Button variant="secondary" icon="refresh" onClick={() => load()} disabled={!!busy}>Làm mới</Button>
-        <Button variant="secondary" icon="add" onClick={() => setModal("anthropic")}>API Anthropic</Button>
-        <Button icon="add" onClick={() => setModal("openai")}>API OpenAI</Button>
-      </div>
-    </div>
-    <div className="v-filters">
-      <div role="group" aria-label="Lọc dịch vụ">{groups.map(([id, label, match]) => <button type="button" key={id} aria-pressed={group === id} onClick={() => setGroup(id)}>{label} <span>{cards.filter(match).length}</span></button>)}</div>
+    <div className="v-toolbar v-catalog-tools">
       <label className="v-find"><span aria-hidden="true" className="material-symbols-outlined">search</span><input type="search" aria-label="Tìm dịch vụ" placeholder="Tìm tên hoặc tiền tố…" value={query} onChange={e => setQuery(e.target.value)} /></label>
+      <select aria-label="Lọc dịch vụ" value={group} onChange={e => setGroup(e.target.value)}>
+        {groups.map(([id, label, match]) => <option key={id} value={id}>{label} ({cards.filter(match).length})</option>)}
+      </select>
+      <Button variant="ghost" icon="refresh" aria-label="Làm mới" title="Làm mới" className="px-3" onClick={() => load()} disabled={!!busy} />
+      <Button icon="add" onClick={() => setModal("choose")}>Thêm API</Button>
     </div>
+    <Modal isOpen={modal === "choose"} onClose={() => setModal("")} title="Thêm API tương thích">
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Button variant="secondary" onClick={() => setModal("openai")}>API OpenAI</Button>
+        <Button variant="secondary" onClick={() => setModal("anthropic")}>API Anthropic</Button>
+      </div>
+    </Modal>
     {splitCards(filtered, accountProviders).map(({id, name, items}) => <section key={id} className="v-catalog" aria-labelledby={`group-${id}`}>
       <div className="v-toolbar"><h2 id={`group-${id}`}>{name} <small>{items.length}</small></h2>
         {items.some(c => c.stats.total && !c.stats.allDisabled) && <Button size="sm" variant="secondary" icon="play_arrow" disabled={!!busy}
@@ -113,19 +116,21 @@ export default function ProvidersPage() {
         const { info, stats, state, label } = card;
         const href = `/dashboard/providers/${encodeURIComponent(info.id)}`;
         return <article key={info.id} className="v-card lg-surface">
-          <div className="v-head"><Link href={href} prefetch={false}>
-            <Logo id={info.iconId || info.id} name={info.name}/>
-            <div><h3 data-i18n-skip="true">{info.name}</h3>
-              <span>{info.protocol || (info.savedOnly ? "Kết nối cũ" : info.noAuth ? "Trực tiếp" : accountProviders[info.id] ? "Tài khoản" : "API")}{info.alias && <code> · {info.alias}</code>}</span>
-            </div></Link>
+          <div className="v-head">
+            <Link href={href} prefetch={false} aria-label={`Quản lý ${info.name}`}>
+              <Logo id={info.iconId || info.id} name={info.name}/>
+              <div><h3 data-i18n-skip="true">{info.name}</h3>
+                <span className={`v-status ${state}`}>{stats.total ? `${stats.total} kết nối` : label}{state === "error" ? ` · ${label}` : ""}</span>
+              </div>
+            </Link>
             {stats.total > 0 && <Toggle title={`Bật hoặc tắt ${info.name}`} size="sm" checked={!stats.allDisabled} disabled={!!busy} onChange={active => update(card, active)} />}
+            <button type="button" className="v-more" aria-label={`Tùy chọn ${info.name}`} aria-expanded={more === info.id} onClick={() => setMore(more === info.id ? "" : info.id)}>•••</button>
           </div>
-          <div className="v-meta"><span className={`v-status ${state}`}>{label}</span>
-            {stats.total > 0 && <span>{stats.total} tài khoản</span>}
-          </div>
-          <footer><Link href={href} prefetch={false}>Quản lý</Link><Link href={`${href}?panel=models`} prefetch={false}>Mô hình</Link>
+          {more === info.id && <footer>
+            {info.alias && <code>{info.alias}</code>}
+            <Link href={`${href}?panel=models`} prefetch={false}>Mô hình</Link>
             {stats.total > 0 && <button type="button" disabled={!!busy || stats.allDisabled} onClick={() => checkConnections([card])} aria-label={`Kiểm tra ${info.name}`}>{busy === info.id ? "Đang xử lý…" : "Kiểm tra"}</button>}
-          </footer>
+          </footer>}
         </article>;
       })}</div>
     </section>)}

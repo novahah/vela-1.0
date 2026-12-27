@@ -190,16 +190,16 @@ export default function ConnectionRow({ connection, proxyPools, isOAuth, isFirst
         {/* Priority arrows */}
         <div className="flex shrink-0 flex-col">
           <button
-            onClick={onMoveUp}
+            aria-label="Tăng ưu tiên" onClick={onMoveUp}
             disabled={isFirst}
-            className={`p-0.5 rounded ${isFirst ? "text-text-muted/30 cursor-not-allowed" : "hover:bg-sidebar text-text-muted hover:text-primary"}`}
+            className={`h-8 w-9 rounded ${isFirst ? "text-text-muted/30 cursor-not-allowed" : "hover:bg-sidebar text-text-muted hover:text-primary"}`}
           >
             <span className="material-symbols-outlined text-sm">keyboard_arrow_up</span>
           </button>
           <button
-            onClick={onMoveDown}
+            aria-label="Giảm ưu tiên" onClick={onMoveDown}
             disabled={isLast}
-            className={`p-0.5 rounded ${isLast ? "text-text-muted/30 cursor-not-allowed" : "hover:bg-sidebar text-text-muted hover:text-primary"}`}
+            className={`h-8 w-9 rounded ${isLast ? "text-text-muted/30 cursor-not-allowed" : "hover:bg-sidebar text-text-muted hover:text-primary"}`}
           >
             <span className="material-symbols-outlined text-sm">keyboard_arrow_down</span>
           </button>
@@ -226,9 +226,10 @@ export default function ConnectionRow({ connection, proxyPools, isOAuth, isFirst
             )}
             {isCooldown && connection.isActive !== false && <CooldownTimer until={modelLockUntil} />}
             {connection.lastError && connection.isActive !== false && (
-              <span className="max-w-full truncate text-xs text-red-500 sm:max-w-[300px]" title={connection.lastError}>
-                {connection.lastError}
-              </span>
+              <details className="min-w-0 max-w-full text-xs">
+                <summary className="cursor-pointer py-1 text-danger">Chi tiết lỗi</summary>
+                <p className="break-words whitespace-pre-wrap text-text-muted [overflow-wrap:anywhere]">{connection.lastError}</p>
+              </details>
             )}
             <span className="text-xs text-text-muted">#{connection.priority}</span>
             {connection.globalPriority && (
@@ -241,7 +242,9 @@ export default function ConnectionRow({ connection, proxyPools, isOAuth, isFirst
             )}
           </div>
           {hasAnyProxy && (
-            <div className="mt-1 flex items-center gap-2 flex-wrap">
+            <details className="mt-1 text-xs text-text-muted">
+              <summary className="cursor-pointer py-1">Thông tin proxy</summary>
+              <div className="flex items-center gap-2 flex-wrap">
               <span className="max-w-full truncate text-[11px] text-text-muted sm:max-w-[420px]" title={proxyDisplayText}>
                 {proxyDisplayText}
               </span>
@@ -255,12 +258,13 @@ export default function ConnectionRow({ connection, proxyPools, isOAuth, isFirst
                   no_proxy: {noProxyText}
                 </span>
               )}
-            </div>
+              </div>
+            </details>
           )}
         </div>
       </div>
       <div className="flex w-full items-center gap-2 sm:w-auto sm:justify-end">
-        <div className={`grid flex-1 gap-1 sm:flex sm:flex-none ${actionCount === 4 ? "grid-cols-4" : actionCount === 3 ? "grid-cols-3" : "grid-cols-2"}`}>
+        <div className={`grid flex-1 gap-2 sm:flex sm:flex-none ${actionCount === 4 ? "grid-cols-4" : actionCount === 3 ? "grid-cols-3" : "grid-cols-2"}`}>
           {/* Proxy button with inline dropdown */}
           {(proxyPools || []).length > 0 && (
             <div>
@@ -271,7 +275,7 @@ export default function ConnectionRow({ connection, proxyPools, isOAuth, isFirst
                 aria-haspopup="menu"
                 aria-controls="row-proxy-menu"
                 onClick={toggleProxyDropdown}
-                className={`flex w-full flex-col items-center rounded px-1.5 py-1 transition-colors hover:bg-black/5 dark:hover:bg-white/5 ${hasAnyProxy ? "text-primary" : "text-text-muted hover:text-primary"}`}
+                className={`flex w-full min-h-11 min-w-11 flex-col items-center justify-center rounded px-1.5 py-1 transition-colors hover:bg-black/5 dark:hover:bg-white/5 ${hasAnyProxy ? "text-primary" : "text-text-muted hover:text-primary"}`}
                 disabled={updatingProxy}
               >
                 <span className="material-symbols-outlined text-[18px]">
@@ -313,20 +317,20 @@ export default function ConnectionRow({ connection, proxyPools, isOAuth, isFirst
             <Tooltip text={autoPingTooltip}>
               <button
                 onClick={autoPing.onConfigure}
-                className={`flex w-full flex-col items-center rounded px-1.5 py-1 transition-colors hover:bg-black/5 dark:hover:bg-white/5 ${autoPing.isActive ? "text-primary" : "text-text-muted hover:text-primary"}`}
+                className={`flex w-full min-h-11 min-w-11 flex-col items-center justify-center rounded px-1.5 py-1 transition-colors hover:bg-black/5 dark:hover:bg-white/5 ${autoPing.isActive ? "text-primary" : "text-text-muted hover:text-primary"}`}
               >
                 <span className="material-symbols-outlined text-[18px]">bolt</span>
                 <span className="text-[10px] leading-tight whitespace-nowrap">Auto-ping</span>
               </button>
             </Tooltip>
           )}
-          <button onClick={onEdit} className="flex flex-col items-center rounded px-1.5 py-1 text-text-muted hover:bg-black/5 hover:text-primary dark:hover:bg-white/5">
+          <button onClick={onEdit} className="flex min-h-11 min-w-11 flex-col items-center justify-center rounded px-1.5 py-1 text-text-muted hover:bg-black/5 hover:text-primary dark:hover:bg-white/5">
             <span className="material-symbols-outlined text-[18px]">edit</span>
-            <span className="text-[10px] leading-tight whitespace-nowrap">Edit</span>
+            <span className="text-[10px] leading-tight whitespace-nowrap">Sửa</span>
           </button>
-          <button onClick={onDelete} className="flex flex-col items-center rounded px-1.5 py-1 text-red-500 hover:bg-red-500/10">
+          <button onClick={onDelete} className="flex min-h-11 min-w-11 flex-col items-center justify-center rounded px-1.5 py-1 text-red-500 hover:bg-red-500/10">
             <span className="material-symbols-outlined text-[18px]">delete</span>
-            <span className="text-[10px] leading-tight whitespace-nowrap">Delete</span>
+            <span className="text-[10px] leading-tight whitespace-nowrap">Xóa</span>
           </button>
         </div>
         <Toggle

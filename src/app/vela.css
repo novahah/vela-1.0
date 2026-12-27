@@ -57,3 +57,22 @@
 .v-status.error {color:var(--color-danger)}
 .v-empty {padding:22px;background:var(--color-surface-2);border:1px dashed var(--color-border);text-align:center;border-radius:16px;font-size:14px}
 @media(max-width:740px){.v-hub{gap:16px}.v-find{max-width:none;flex-basis:100%;order:-1}.vela-header{padding:6px}.vela-header-actions{max-width:52%}.vela-header-actions>div{min-width:0}.v-filters button,.v-settings-tabs button{font-size:12px;padding:7px 9px}.v-actions button{font-size:12px;padding-inline:10px}}
+
+/* Compact navigation shared by the library and provider details. */
+.v-switch {display:flex;flex-wrap:wrap;gap:4px;border-bottom:1px solid var(--color-border)}
+.v-switch button {min-height:44px;padding:8px 14px;border-bottom:2px solid transparent;font-size:14px;font-weight:550;color:var(--color-text-muted);cursor:pointer}
+.v-switch button:hover {color:var(--color-text-main)}
+.v-switch button[aria-pressed=true] {color:var(--color-primary);border-color:currentColor}
+.v-catalog-tools {justify-content:flex-start;gap:8px}
+.v-catalog-tools .v-find {max-width:none;min-height:40px}
+.v-catalog-tools select {min-width:0;min-height:40px;padding:6px 12px;border:1px solid var(--color-border);border-radius:14px;background:var(--color-surface-2);color:var(--color-text-main);font-size:13px}
+.v-catalog .v-cards {gap:8px;align-items:start;grid-template-columns:repeat(auto-fill,minmax(min(100%,270px),1fr))}
+.v-catalog .v-head {gap:4px;padding-right:4px}
+.v-catalog .v-head>a {padding:12px;gap:10px}
+.v-catalog .v-head h3 {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.v-catalog .v-head .v-status {display:flex;gap:5px;margin-top:3px}
+.v-catalog .v-head .v-status.error {color:var(--color-danger)}
+.v-catalog .v-more {width:40px;height:40px;flex:none;border-radius:12px;color:var(--color-text-muted);cursor:pointer;letter-spacing:1px}
+.v-more:hover,.v-more[aria-expanded=true] {background:var(--color-surface-2);color:var(--color-text-main)}
+.v-catalog footer code {overflow-wrap:anywhere}
+@media(max-width:560px){.v-switch button{padding:6px 8px;font-size:13px}.v-catalog-tools select{flex:1;width:120px}.v-catalog-tools .v-find{flex-basis:100%}}

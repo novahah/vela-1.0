@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback, useRef } from "react";
-import { useParams, useRouter } from "next/navigation";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import Image from "next/image";
 import { getProviderIconSrc, markProviderIconMissing } from "@/shared/utils/providerIcon";
@@ -1402,11 +1402,15 @@ export default function ProviderDetailPage() {
     );
   };
 
-  useEffect(() => {
-    if (loading || !providerInfo?.id) return;
-    const panel = new URLSearchParams(window.location.search).get("panel");
-    if (panel === "models") document.getElementById("provider-models")?.scrollIntoView({ block: "start" });
-  }, [loading, providerId, providerInfo?.id]);
+  const searchParams = useSearchParams();
+  const requestedPanel = searchParams.get("panel");
+  const panel = ["settings", "models"].includes(requestedPanel) ? requestedPanel : "accounts";
+  function showPanel(id) {
+    const url = new URL(window.location.href);
+    if (id === "accounts") url.searchParams.delete("panel");
+    else url.searchParams.set("panel", id);
+    window.history.pushState(null, "", url);
+  }
 
   if (loading) {
     return (
@@ -1440,7 +1444,7 @@ export default function ProviderDetailPage() {
   };
 
   return (
-    <div className="flex min-w-0 flex-col gap-6 px-1 sm:gap-8 sm:px-0">
+    <div className="flex min-w-0 flex-col gap-4 px-1 sm:px-0">
       {/* Header */}
       <div className="min-w-0">
         <Link
@@ -1478,7 +1482,7 @@ export default function ProviderDetailPage() {
           </div>
           <div className="min-w-0">
             <div className="flex items-center gap-3 flex-wrap">
-              <h1 className="truncate text-2xl font-semibold tracking-tight sm:text-3xl">{providerInfo.name}</h1>
+              <h1 className="truncate text-xl font-semibold tracking-tight sm:text-2xl">{providerInfo.name}</h1>
               {(providerInfo.notice?.apiKeyUrl || providerInfo.notice?.signupUrl || providerInfo.website) && (
                 <a
                   href={providerInfo.notice?.apiKeyUrl || providerInfo.notice?.signupUrl || providerInfo.website}
@@ -1498,9 +1502,9 @@ export default function ProviderDetailPage() {
         </div>
       </div>
 
-      <nav className="v-settings-tabs" aria-label="Bảng điều khiển dịch vụ">
-        {[["provider-accounts", "Kết nối"], ["provider-settings", "Cấu hình"], ["provider-models", "Mô hình"]].map(([id, label]) =>
-          <button key={id} type="button" onClick={() => document.getElementById(id)?.scrollIntoView({ block: "start" })}>{label}</button>)}
+      <nav className="v-switch" aria-label="Bảng điều khiển dịch vụ">
+        {[["accounts", "Kết nối"], ["settings", "Cấu hình"], ["models", "Mô hình"]].map(([id, label]) =>
+          <button key={id} type="button" aria-pressed={panel === id} aria-controls={`provider-${id}`} onClick={() => showPanel(id)}>{label}</button>)}
       </nav>
       {providerInfo.deprecated && (
         <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-yellow-500/10 border border-yellow-500/30">
@@ -1526,69 +1530,8 @@ export default function ProviderDetailPage() {
         </div>
       )}
 
-      {isCompatible && providerNode && (
-        <Card>
-          <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-            <div className="min-w-0">
-              <h2 className="text-lg font-semibold">{isAnthropicCompatible ? "Anthropic Compatible Details" : "OpenAI Compatible Details"}</h2>
-              <p className="break-all text-sm text-text-muted">
-                {isAnthropicCompatible ? "Messages API" : (providerNode.apiType === "responses" ? "Responses API" : "Chat Completions")} · {(providerNode.baseUrl || "").replace(/\/$/, "")}/
-                {isAnthropicCompatible ? "messages" : (providerNode.apiType === "responses" ? "responses" : "chat/completions")}
-              </p>
-            </div>
-            <div className="grid grid-cols-1 gap-2 sm:flex sm:items-center">
-              <Button
-                size="sm"
-                icon="add"
-                onClick={() => {
-                  setAddConnectionError("");
-                  setShowAddApiKeyModal(true);
-                }}
-                className="w-full sm:w-auto"
-              >
-                Add API Key
-              </Button>
-              <Button
-                size="sm"
-                variant="secondary"
-                icon="edit"
-                onClick={() => setShowEditNodeModal(true)}
-                className="w-full sm:w-auto"
-              >
-                Edit
-              </Button>
-              <Button
-                size="sm"
-                variant="secondary"
-                icon="delete"
-                onClick={async () => {
-                  setConfirmState({
-                    title: "Delete Compatible Node",
-                    message: `Delete this ${isAnthropicCompatible ? "Anthropic" : "OpenAI"} Compatible node?`,
-                    onConfirm: async () => {
-                      setConfirmState(null);
-                      try {
-                        const res = await fetch(`/api/provider-nodes/${providerId}`, { method: "DELETE" });
-                        if (res.ok) {
-                          router.push("/dashboard/providers");
-                        }
-                      } catch (error) {
-                        console.log("Error deleting provider node:", error);
-                      }
-                    }
-                  });
-                }}
-                className="w-full sm:w-auto"
-              >
-                Delete
-              </Button>
-            </div>
-          </div>
-        </Card>
-      )}
-
       {/* Connections */}
-      <section id="provider-accounts" className="min-w-0 scroll-mt-4">
+      <section id="provider-accounts" hidden={panel !== "accounts"} className="min-w-0">
       {isFreeNoAuth ? (
         <div className="flex flex-col gap-4">
           <NoAuthProxyCard providerId={providerId} />
@@ -1600,7 +1543,20 @@ export default function ProviderDetailPage() {
         <Card>
           <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <h2 className="text-lg font-semibold">Kết nối</h2>
-            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              {isCompatible && connections.length > 0 && (
+              <Button
+                size="md"
+                icon="add"
+                onClick={() => {
+                  setAddConnectionError("");
+                  setShowAddApiKeyModal(true);
+                }}
+                className="w-full sm:w-auto"
+              >
+                Thêm khóa API
+              </Button>
+              )}
               {connections.length > 0 && proxyPools.length > 0 && (
                 <Button
                   size="sm"
@@ -1608,7 +1564,7 @@ export default function ProviderDetailPage() {
                   icon="lan"
                   onClick={() => setShowBulkProxyModal(true)}
                 >
-                  Apply Proxy
+                  Gán proxy
                 </Button>
               )}
               {connections.length > 0 && (
@@ -1621,7 +1577,7 @@ export default function ProviderDetailPage() {
                       onClick={handleBulkDelete}
                       style={{ color: "var(--color-danger)" }}
                     >
-                      Delete Selected ({selectedConnectionIds.length})
+                      Xóa đã chọn ({selectedConnectionIds.length})
                     </Button>
                   )}
                   <Button
@@ -1631,7 +1587,7 @@ export default function ProviderDetailPage() {
                     onClick={handleRunOneByOneTest}
                     disabled={oneByOneRunning}
                   >
-                    {oneByOneRunning ? "Testing One-by-One..." : "Test One-by-One"}
+                    {oneByOneRunning ? "Đang kiểm tra…" : "Kiểm tra lần lượt"}
                   </Button>
                   {oneByOneRunning && (
                     <Button
@@ -1646,27 +1602,6 @@ export default function ProviderDetailPage() {
                   )}
                 </>
               )}
-              {/* Round Robin toggle */}
-              <div className="flex h-9 flex-wrap items-center gap-2">
-                <span className="text-[11px] text-text-muted font-medium">Round Robin</span>
-                <Toggle
-                  checked={providerStrategy === "round-robin"}
-                  onChange={handleRoundRobinToggle}
-                />
-                {providerStrategy === "round-robin" && (
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-[11px] text-text-muted">Sticky:</span>
-                    <input
-                      type="number"
-                      min={1}
-                      value={providerStickyLimit}
-                      onChange={(e) => handleStickyLimitChange(e.target.value)}
-                      placeholder="1"
-                      className="h-8 w-14 rounded-full px-3 text-xs text-text-main lg-inset focus:outline-none focus:border-brand-500/40"
-                    />
-                  </div>
-                )}
-              </div>
             </div>
           </div>
 
@@ -1723,7 +1658,7 @@ export default function ProviderDetailPage() {
                       icon="add"
                       onClick={triggerAddConnection}
                     >
-                      {isCompatible ? "Add API Key" : (providerId === "iflow" ? "OAuth" : "Add Connection")}
+                      {isCompatible ? "Thêm khóa API" : (providerId === "iflow" ? "OAuth" : "Add Connection")}
                     </Button>
                   </>
                 )}
@@ -1844,7 +1779,82 @@ export default function ProviderDetailPage() {
 
       </section>
       {/* Per-provider user overrides (custom headers / connect timeout) */}
-      <section id="provider-settings" className="min-w-0 scroll-mt-4"><CustomConfigCard providerId={providerId} /></section>
+      <section id="provider-settings" hidden={panel !== "settings"} className="min-w-0 space-y-4">
+      {isCompatible && providerNode && (
+        <Card>
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+            <div className="min-w-0">
+              <h2 className="text-lg font-semibold">{isAnthropicCompatible ? "API tương thích Anthropic" : "API tương thích OpenAI"}</h2>
+              <p className="break-all text-sm text-text-muted">
+                {isAnthropicCompatible ? "Messages API" : (providerNode.apiType === "responses" ? "Responses API" : "Chat Completions")} · {(providerNode.baseUrl || "").replace(/\/$/, "")}/
+                {isAnthropicCompatible ? "messages" : (providerNode.apiType === "responses" ? "responses" : "chat/completions")}
+              </p>
+            </div>
+            <div className="grid grid-cols-1 gap-2 sm:flex sm:items-center">
+              <Button
+                size="md"
+                variant="secondary"
+                icon="edit"
+                onClick={() => setShowEditNodeModal(true)}
+                className="w-full sm:w-auto"
+              >
+                Edit
+              </Button>
+              <Button
+                size="md"
+                variant="secondary"
+                icon="delete"
+                onClick={async () => {
+                  setConfirmState({
+                    title: "Delete Compatible Node",
+                    message: `Delete this ${isAnthropicCompatible ? "Anthropic" : "OpenAI"} Compatible node?`,
+                    onConfirm: async () => {
+                      setConfirmState(null);
+                      try {
+                        const res = await fetch(`/api/provider-nodes/${providerId}`, { method: "DELETE" });
+                        if (res.ok) {
+                          router.push("/dashboard/providers");
+                        }
+                      } catch (error) {
+                        console.log("Error deleting provider node:", error);
+                      }
+                    }
+                  });
+                }}
+                className="w-full sm:w-auto"
+              >
+                Delete
+              </Button>
+            </div>
+          </div>
+        </Card>
+      )}
+
+        {!isFreeNoAuth && <Card>
+              {/* Round Robin toggle */}
+              <div className="flex min-h-9 flex-wrap items-center gap-2">
+                <span className="text-[11px] text-text-muted font-medium">Luân phiên kết nối</span>
+                <Toggle
+                  checked={providerStrategy === "round-robin"}
+                  onChange={handleRoundRobinToggle}
+                />
+                {providerStrategy === "round-robin" && (
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[11px] text-text-muted">Số lượt mỗi kết nối:</span>
+                    <input
+                      type="number"
+                      min={1}
+                      value={providerStickyLimit}
+                      onChange={(e) => handleStickyLimitChange(e.target.value)}
+                      placeholder="1"
+                      className="h-8 w-14 rounded-full px-3 text-xs text-text-main lg-inset focus:outline-none focus:border-brand-500/40"
+                    />
+                  </div>
+                )}
+              </div>
+
+        </Card>}
+        <CustomConfigCard providerId={providerId} />
 
       {(providerNode?.prefix === "gw2a" || String(providerNode?.baseUrl || "").includes(":18083")) && (
         <GeminiWebGoCard />
@@ -1870,8 +1880,9 @@ export default function ProviderDetailPage() {
         />
       )}
 
-      {/* Models */}
-      <Card id="provider-models" className="scroll-mt-4">
+      </section>
+      <section id="provider-models" hidden={panel !== "models"} className="min-w-0">
+      <Card>
         <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center gap-3">
             <h2 className="flex h-9 items-center text-lg font-semibold">
@@ -1915,12 +1926,12 @@ export default function ProviderDetailPage() {
                 )}
                 {disabledModelIds.length > 0 && (
                   <Button size="sm" variant="secondary" icon="restart_alt" onClick={handleEnableAll}>
-                    Active All
+                    Bật tất cả
                   </Button>
                 )}
                 {activeIds.length > 0 && (
                   <Button size="sm" variant="secondary" icon="block" onClick={() => handleDisableAll(activeIds)}>
-                    Disable All
+                    Tắt tất cả
                   </Button>
                 )}
               </div>
@@ -1961,6 +1972,8 @@ export default function ProviderDetailPage() {
         )}
         {renderModelsSection()}
       </Card>
+
+      </section>
 
       {bulkActionModal}
 
