@@ -1,4 +1,4 @@
-# Vela 1.0
+# Vela 1.0.1
 
 Vela là cổng AI cá nhân chạy trên máy của bạn. Quản lý kết nối, xem hạn mức và gán hướng dẫn Markdown riêng cho từng mô hình trong một giao diện tiếng Việt.
 
@@ -11,13 +11,17 @@ Cài [Node.js](https://nodejs.org/) từ 22.24.0 trở lên. Giải nén toàn b
 
 Bảng điều khiển mặc định: <http://127.0.0.1:20128/dashboard/providers>. Nếu đang chạy bản khác, hãy đặt thư mục dữ liệu và cổng riêng. Ví dụ Linux: `DATA_DIR="$HOME/.vela-review" ./vela --port 20138`. Ví dụ PowerShell: `$env:DATA_DIR="$env:LOCALAPPDATA\VelaReview"; .\vela.cmd --port 20138`. Không dùng chung thư mục dữ liệu giữa hai tiến trình. Sao lưu dữ liệu trước khi nâng cấp. Dùng `--no-browser` để chạy ở cửa sổ hiện tại và Ctrl+C để dừng.
 
+## Cập nhật
+
+Bản 1.0.0 cần nâng cấp thủ công. Từ 1.0.1, khi mở bảng điều khiển trên máy, Vela sẽ nhắc nếu có [bản mới trên GitHub](https://github.com/novahah/vela-1.0/releases/latest). Không tự cài đặt. Đặt `VELA_CHECK_UPDATES=0` để tắt kiểm tra. Khi nâng cấp, dừng bản cũ, sao lưu thư mục dữ liệu rồi chạy bản mới từ thư mục riêng với cùng `DATA_DIR`.
+
 ## Lần đầu sử dụng
 
 1. Vào **Kết nối AI**. Các thẻ **Trò chuyện trên web** mở trang chính thức của ChatGPT, Gemini, Claude và DeepSeek. Chúng không tạo khóa API hay tự đăng nhập. Để dùng trong ứng dụng, chọn dịch vụ ở phần bên dưới và cấu hình theo hướng dẫn.
 2. Chọn **Địa chỉ và khóa API**, sao chép địa chỉ máy chủ và cấu hình vào ứng dụng. Chỉ chia sẻ khóa với ứng dụng tin cậy. Không công khai bảng điều khiển hoặc nhật ký.
-3. Vào **Hồ sơ trợ lý**, bật tính năng, tạo hồ sơ, gán tên đầy đủ `nhà-cung-cấp/mô-hình`, dán hướng dẫn Markdown, bật hồ sơ và lưu. Kiểm tra bằng cuộc trò chuyện mới. Khi chuyển mô hình, Vela loại các khối hướng dẫn cũ khớp nguyên văn với hồ sơ khác đã lưu trong phần chỉ dẫn hệ thống, không xóa câu trả lời trước đó.
+3. Vào **Hồ sơ trợ lý**, bật tính năng, tạo hồ sơ, gán tên đầy đủ `nhà-cung-cấp/mô-hình`, chọn **Nhập .md** trong ô **AGENTS.md** hoặc dán hướng dẫn Markdown, bật hồ sơ và lưu. Kiểm tra bằng cuộc trò chuyện mới. Khi chuyển mô hình, Vela loại các khối hướng dẫn cũ khớp nguyên văn với hồ sơ khác đã lưu trong phần chỉ dẫn hệ thống, không xóa câu trả lời trước đó.
 
-4. Trong **Thư viện kỹ năng**, chọn mô hình, nhập khóa Vela nếu máy chủ yêu cầu rồi mô tả kỹ năng. Xem bản nháp và nhờ AI chỉnh lại nếu cần. Chọn **Lưu và bật Auto Skill** để đưa kỹ năng vào thư viện và cho phép Vela chọn khi phù hợp. Không cần tải tệp lên.
+4. Trong **Thư viện kỹ năng**, chọn mô hình, nhập khóa Vela nếu máy chủ yêu cầu rồi mô tả kỹ năng. Xem bản nháp và nhờ AI chỉnh lại nếu cần. Chọn **Lưu và bật Auto Skill** để đưa kỹ năng vào thư viện và cho phép Vela chọn khi phù hợp. Nếu đã có tệp Markdown, có thể bật Auto Skill khi tải lên hoặc vào mục **Auto Skill** để chọn lại và thử yêu cầu mẫu. Chỉ bật tệp tin cậy: Vela gửi toàn văn kỹ năng phù hợp đến nhà cung cấp trong yêu cầu cục bộ.
 5. Trong **Tiết kiệm token**, có thể bật từng tùy chọn nén kết quả công cụ cũ. Rút gọn có thể làm mất chi tiết; các tùy chọn mới mặc định tắt. Vela không mở đường hầm hay Tailscale. Các tài khoản đã lưu có thể quản lý ở đầu trang Kết nối AI.
 
 **Chi phí:** Danh mục ưu tiên các dịch vụ có lựa chọn miễn phí, kể cả dịch vụ giới hạn lượt. Giá, khu vực và quyền sử dụng tùy nhà cung cấp. Vela không cấp thêm hạn mức hoặc bảo đảm mọi mô hình miễn phí. Kết nối do bạn tự thêm được giữ riêng; nút kiểm tra có thể dùng hạn mức. OpenCode Free và dịch vụ phụ trợ OpenCode Infinite không phải một. Gói này không cài kèm dịch vụ phụ trợ.

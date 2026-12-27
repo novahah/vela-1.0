@@ -1,6 +1,6 @@
 {
   "name": "vela",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Vela — Cổng AI cá nhân với hồ sơ trợ lý riêng cho từng mô hình.",
   "bin": {
     "vela": "./cli.js"

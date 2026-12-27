@@ -34,6 +34,7 @@ export default function AgentProfilesPage() {
         if (controller.signal.aborted) return;
         setSaved(data);
         setDraft(data);
+        setSelected(data.profiles.find(p => p.enabled)?.id ?? data.profiles[0]?.id ?? null);
       })
       .catch(() => { if (!controller.signal.aborted) setFailed(true); });
     return () => controller.abort();

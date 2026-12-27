@@ -60,8 +60,8 @@ const tasks = new Map([
   ]],
 ]);
 
-const common = new Set(("the and for when with this from use using skill user asks help please need write create make about " +
-  "dung khi can cho voi cac mot cua nhung nguoi hay toi giup lam viet yeu cau thuc hien").split(" "));
+const common = new Set(("the and for when with this from use using skill user asks help please need write create make about in on as of it is be to do we an at or if by " +
+  "dung khi can cho voi cac mot cua nhung nguoi hay toi giup lam viet yeu cau thuc hien ho tro va la co de ve tu da se duoc nay ban ai").split(" "));
 
 function score(entry, query, words) {
   const name = normalize(entry.name);
@@ -72,7 +72,7 @@ function score(entry, query, words) {
   // A single incidental word in a custom description is not enough for disclosure.
   const terms = new Set(`${name} ${normalize(entry.description)}`.split(" "));
   let hits = 0;
-  for (const word of terms) if (word.length >= 3 && !common.has(word) && words.has(word)) hits++;
+  for (const word of terms) if (word.length >= 2 && !common.has(word) && words.has(word)) hits++;
   return hits >= 2 ? Math.min(40, hits * 10) : 0;
 }
 

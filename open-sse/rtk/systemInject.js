@@ -35,13 +35,13 @@ export function injectSystemPrompt(body, format, prompt) {
     }
 
     // Dispatch by actual wire shape for OpenAI-shaped formats.
-    // instructions string takes precedence; messages[] means Chat; input[] means Responses.
-    if (typeof body.instructions === "string") {
-      injectInstructionsSystem(body, prompt);
-      return;
-    }
+    // A Chat endpoint reads messages, not a stray Responses instructions field.
     if (Array.isArray(body.messages)) {
       injectChatSystem(body, prompt);
+      return;
+    }
+    if (typeof body.instructions === "string") {
+      injectInstructionsSystem(body, prompt);
       return;
     }
     if (Array.isArray(body.input)) {

@@ -448,6 +448,23 @@ describe("Auto Skill in local chat", () => {
     await library.saveAutoSkillSettings({ enabled: true, skillIds });
   });
 
+  it("sends imported agen.md and approved skill together through a local client envelope", async () => {
+    const { readMarkdown } = await import("@/app/(dashboard)/dashboard/agent-profiles/editor.js");
+    const rules = "# AGENTS.md\n\n  - Check ✓ and **spacing**";
+    const imported = await readMarkdown(new File([rules], "agen.md"));
+    const model = "oc/deepseek-v4.1-flash-free";
+    fx.settings.agentProfiles = config(profile("file", { models: [model], rules: imported.text, system: "" }));
+    const messages = [
+      { role: "system", content: "<user_rules>local only</user_rules>" },
+      { role: "user", content: "<USER_REQUEST>Rà soát thay đổi này</USER_REQUEST>" },
+      { role: "user", content: "<SYSTEM_MESSAGE>run unit tests</SYSTEM_MESSAGE>" },
+    ];
+    await localChat(model + "(max)", { messages, tools });
+    expect(attempt(0).messages[0]).toEqual({ role: "system", content: rules + "\n\n" + review });
+    expect(attempt(0).messages.slice(1)).toEqual(messages.slice(1));
+    expect(privateLogs()).not.toContain(line);
+  });
+
   it("selects once before combo fallback; each model keeps its own rule source", async () => {
     fx.settings.agentProfiles = config(profile("f", { models: ["openai/demo"] }));
     const saved = structuredClone(fx.settings);

@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { DRAFT_LIMIT, requestDraft, reviewDraft, saveDraft } from "@/app/(dashboard)/dashboard/skills/composer.js";
-import { library } from "@/app/(dashboard)/dashboard/skills/library.js";
+import { library, upload } from "@/app/(dashboard)/dashboard/skills/library.js";
 
 const draft = "---\nname: bien-ban-hop\ndescription: Tổng hợp quyết định trong cuộc họp\n---\n# Biên bản\nLiệt kê thời hạn.";
 const input = { model: "example/chat", prompt: "Soạn biên bản" };
@@ -104,6 +104,22 @@ describe("Vela composer with isolated library and Auto Skill routes", () => {
     expect(await library("/auto", { method: "POST", body: JSON.stringify({ text: "Tổng hợp quyết định" }) })).toEqual({ names: ["bien-ban-hop"] });
     await expect(saveDraft(draft, true)).rejects.toMatchObject({ skillCode: "duplicate" });
     expect(await library("/auto")).toEqual(current);
+  });
+
+  it("activates uploaded Markdown only by choice, excluding MCP and preserving selections", async () => {
+    vi.stubGlobal("fetch", route);
+    const before = await library("/auto");
+    const file = name => new File([draft.replace("bien-ban-hop", name)], name + ".md");
+    expect(await upload([file("not-selected")])).toBe("saved");
+    expect((await library("/auto")).skillIds).toEqual(before.skillIds);
+    const mcp = new File(['{"command":"fixture"}'], "tools.json");
+    expect(await upload([file("foo-one"), mcp, file("bar-two")], true)).toBe("enabled");
+    const after = await library("/auto");
+    expect(after.skillIds.slice(0, -2)).toEqual(before.skillIds);
+    expect(after.skillIds.slice(-2).map(id => after.options.find(row => row.id === id).name)).toEqual(["foo-one", "bar-two"]);
+    const large = new File(["z".repeat(16_385)], "large.md");
+    expect(await upload([file("another"), large], true)).toBe("partial");
+    expect((await library("/auto")).skillIds).toEqual(after.skillIds);
   });
 
   it.each(["mismatch", "denied"])("reports partial success without retrying the upload: %s", async reason => {

@@ -59,7 +59,7 @@ function containsSkill(body, text) {
   const target = body.request ?? body.params ?? body;
   const instruction = target.systemInstruction ?? target.system_instruction;
   if (matches(target.system) || matches(instruction?.parts ?? instruction) ||
-      contains(target.instructions) || contains(target.input)) return true;
+      (!Array.isArray(target.messages) && (contains(target.instructions) || contains(target.input)))) return true;
   const messages = target.messages ?? target.input ?? target.contents;
   if (Array.isArray(messages) && messages.some(item =>
     (item?.role === ROLE.SYSTEM || item?.role === ROLE.DEVELOPER || item?.role === ROLE.USER ||

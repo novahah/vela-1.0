@@ -1,5 +1,5 @@
 import { parseSkill, skillError } from "@/shared/utils/skillLibrary.js";
-import { library, loadItem } from "./library";
+import { saveSkills } from "./library";
 
 export const DRAFT_LIMIT = 16_384;
 const instructions = `Bạn soạn skill cho Vela. Trả về duy nhất một tài liệu Markdown tiếng Việt hoàn chỉnh theo mẫu sau, không bọc trong khối mã:
@@ -47,18 +47,5 @@ export async function requestDraft({ model, prompt, draft, previous, signal, api
 
 export async function saveDraft(text, enable) {
   const item = reviewDraft(text);
-  await library("", { method: "POST", body: JSON.stringify({ files: [{ filename: item.filename, text }] }) });
-  if (!enable) return "saved";
-  try {
-    // Upload returns no ID. Verify the exact reviewed bytes before consenting to an immutable ID.
-    const { options, skillIds } = await library("/auto");
-    const target = options.find(entry => entry.name === item.name);
-    if (!target || (await loadItem(target.id)).text !== text) return "partial";
-    const next = { enabled: true, skillIds: [...new Set([...skillIds, target.id])] };
-    const saved = await library("/auto", { method: "PUT", body: JSON.stringify(next) });
-    return saved.enabled && saved.skillIds.includes(target.id) ? "enabled" : "partial";
-  } catch {
-    // The file has already been saved. Do not retry the upload after an uncertain settings write.
-    return "partial";
-  }
+  return saveSkills([item], enable);
 }

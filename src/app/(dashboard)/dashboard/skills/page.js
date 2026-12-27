@@ -78,6 +78,7 @@ export default function SkillsPage() {
   const t = (en, vi) => locale === "vi" ? vi : en;
   const input = useRef(null);
   const [items, setItems] = useState(null);
+  const [enableUpload, setEnableUpload] = useState(false);
   const [panel, setPanel] = useState("library");
   const [query, setQuery] = useState("");
   const [preview, setPreview] = useState(null);
@@ -101,18 +102,19 @@ export default function SkillsPage() {
     setNotice("");
     setBusy(action);
     try {
-      await fn();
+      const result = await fn();
       if (action !== "view") {
         setRevision(n => n + 1);
         setQuery("");
-        setNotice(action);
+        setNotice(action === "upload" ? result : action);
+        if (action === "upload") setEnableUpload(false);
       }
     } catch (err) { setError(err); }
     finally { setBusy(""); setRemove(null); }
   }
 
   function add(files) {
-    if (files.length) act("upload", () => upload(files));
+    if (files.length) act("upload", () => upload(files, enableUpload));
   }
   const visible = (items || []).filter(entry => `${entry.name} ${entry.filename} ${entry.kind}`.toLowerCase().includes(query.trim().toLowerCase()));
   return (
@@ -139,10 +141,24 @@ export default function SkillsPage() {
             onChange={event => { add(Array.from(event.target.files)); event.target.value = ""; }} />
           <Button icon="upload_file" disabled={!!busy || !items} loading={busy === "upload"} onClick={() => input.current.click()}>{t("Upload", "Tải lên")}</Button>
         </div>
+        <label className="flex items-start gap-2 text-sm">
+          <input type="checkbox" className="mt-1 shrink-0 accent-primary" disabled={!!busy} checked={enableUpload} onChange={event => setEnableUpload(event.target.checked)} />
+          <span>{t("Enable Auto Skill for the next Markdown upload", "Bật Auto Skill cho lần tải Markdown tiếp theo")}
+            <small className="block text-text-muted">{t("Matching files, including previous selections, can be sent in full to the provider.", "Vela có thể gửi toàn văn tệp phù hợp cho nhà cung cấp, kể cả các kỹ năng đã chọn trước đây.")}</small>
+          </span>
+        </label>
         <p className="text-xs leading-relaxed text-text-muted">{t("Vela stores uploads locally. Only enable trusted Markdown without secrets. Uploading MCP configs does not run them.", "Chỉ bật kỹ năng tin cậy, không chứa bí mật. Tệp lưu trên máy, MCP không tự chạy.")}</p>
         {error && <div className="flex flex-wrap items-center gap-2"><p role="alert" className="text-sm text-danger">{errorMessage(error, t)}</p>
           <Button variant="secondary" size="sm" icon="refresh" disabled={!!busy} onClick={() => { setError(null); setRevision(n => n + 1); }}>{t("Refresh", "Tải lại")}</Button></div>}
-        {notice && !error && <p role="status" className="text-sm text-emerald-700 dark:text-emerald-300">{notice === "upload" ? t("Added to your library.", "Đã thêm vào thư viện.") : t("Removed from your library.", "Đã xóa khỏi thư viện.")}</p>}
+        {notice && !error && <div role="status" className="flex flex-wrap items-center gap-2 text-sm">
+          <span className={notice === "partial" ? "text-warning" : "text-emerald-700 dark:text-emerald-300"}>{({
+            saved: t("Saved to the library.", "Đã lưu vào thư viện."),
+            enabled: t("Saved and enabled for matching requests.", "Đã lưu và bật cho yêu cầu phù hợp."),
+            partial: t("Saved. Check the Auto Skill selection and file size.", "Đã lưu. Hãy kiểm tra lựa chọn và dung lượng tệp trong Auto Skill."),
+            delete: t("Removed from your library.", "Đã xóa khỏi thư viện."),
+          })[notice]}</span>
+          {notice !== "delete" && <button type="button" className="font-medium text-primary underline" onClick={() => setPanel("auto")}>{t("Check Auto Skill", "Kiểm tra Auto Skill")}</button>}
+        </div>}
         {items === null && !error && <p role="status" className="text-sm text-text-muted">{t("Loading…", "Đang tải…")}</p>}
         {items?.length === 0 && <p className="py-4 text-center text-sm text-text-muted">{t("Your library is empty. Create a skill above or upload a file.", "Chưa có kỹ năng. Chọn “Tạo với AI” hoặc tải tệp lên.")}</p>}
         {items?.length > 0 && <>
@@ -172,7 +188,7 @@ export default function SkillsPage() {
       </section>
       {preview && <Modal isOpen onClose={() => setPreview(null)} title={preview.name} size="full"
         footer={<><CopyButton value={preview.text} t={t} label={t("Copy content", "Sao chép nội dung")} /><Button icon="download" onClick={() => download(preview)}>{t("Download", "Tải xuống")}</Button></>}>
-        <p className="mb-3 text-sm text-text-muted">{preview.kind === "mcp" ? t("Review the command or URL, then merge this configuration in a compatible MCP client. Uploading does not connect it.", "Kiểm tra lệnh hoặc URL rồi thêm cấu hình vào ứng dụng hỗ trợ MCP. Tải lên không tự kết nối công cụ.") : t("Open Hồ sơ trợ lý to append this to a profile or to global rules.", "Mở Hồ sơ trợ lý để thêm vào hồ sơ hoặc quy tắc chung.")}</p>
+        <p className="mb-3 text-sm text-text-muted">{preview.kind === "mcp" ? t("Review the command or URL, then merge this configuration in a compatible MCP client. Uploading does not connect it.", "Kiểm tra lệnh hoặc URL rồi thêm cấu hình vào ứng dụng hỗ trợ MCP. Tải lên không tự kết nối công cụ.") : t("Select this skill in Auto Skill for matching local requests.", "Chọn kỹ năng này trong Auto Skill để dùng cho yêu cầu phù hợp từ máy này.")}</p>
         <pre className="lg-inset max-h-[50vh] overflow-auto whitespace-pre-wrap break-words rounded-xl p-4 text-xs leading-relaxed" dir="auto">{preview.text}</pre>
       </Modal>}
       {remove && <ConfirmModal isOpen title={t("Remove from library?", "Xóa khỏi thư viện?")} message={<span className="break-words">{remove.name} · {t("Copies in profiles and clients will remain.", "Các bản sao trong hồ sơ và ứng dụng vẫn được giữ lại.")}</span>}

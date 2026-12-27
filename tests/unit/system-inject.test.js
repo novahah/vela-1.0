@@ -112,6 +112,13 @@ describe("system-inject responses input[]", () => {
     expect(body.input[1].role).toBe(ROLE.USER);
   });
 
+  it("puts Chat instructions in the system message even if a client left a Responses field", () => {
+    const body = { messages: [{ role: ROLE.USER, content: "hi" }], instructions: "compatibility metadata" };
+    injectSystemPrompt(body, FORMATS.OPENAI, P1);
+    expect(body.messages[0]).toEqual({ role: ROLE.SYSTEM, content: P1 });
+    expect(body.instructions).toBe("compatibility metadata");
+  });
+
   it("instructions string takes precedence over input[]", () => {
     const body = { instructions: "instr", input: [{ type: RESPONSES_ITEM.MESSAGE, role: ROLE.USER, content: [{ type: RESPONSES_ITEM.INPUT_TEXT, text: "hi" }] }] };
     injectSystemPrompt(body, FORMATS.OPENAI, P1);

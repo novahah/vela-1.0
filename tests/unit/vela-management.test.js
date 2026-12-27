@@ -15,10 +15,14 @@ describe("Vela 1.0 controls", () => {
     expect(sections[1].items[0].info.protocol).toBe("Responses");
     expect(sections.flatMap(s=>s.items)).toHaveLength(cards.length);
   });
-  it("exposes model and configuration panels and removes the Markdown import", () => {
+  it("exposes model panels and imports only reviewed Markdown in the editor", () => {
     const editor=source("agent-profiles/Instructions.js");
     expect(editor).toContain("Xuất .md");
-    expect(editor).not.toMatch(/Nhập \.md|type="file"|SkillPicker/);
+    expect(editor).toContain("Nhập .md");
+    expect(editor).toContain('accept=".md,.markdown"');
+    expect(editor).toContain("await readMarkdown(file)");
+    expect(editor).toContain("window.confirm");
+    expect(editor).not.toContain("SkillPicker");
     expect(source("agent-profiles/Profiles.js")).not.toContain("#custom-prompts");
     for(const id of ["provider-models", "provider-settings", "provider-accounts"]) expect(source("providers/[id]/page.js")).toContain(`id="${id}"`);
   });

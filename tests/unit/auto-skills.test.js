@@ -132,6 +132,14 @@ describe("Local relevance and disclosure", () => {
   });
 });
 
+it("matches Vietnamese two-letter words in custom skill descriptions without scanning bodies", async () => {
+  const [id] = await install([md("editorial", "Hỗ trợ xử lý lỗi bộ gõ tiếng Việt")]);
+  await save([id]);
+  expect(await names("Sửa lỗi bộ gõ")).toEqual(["editorial"]);
+  expect(await names("Hỗ trợ tôi")).toEqual([]);
+  expect(await names("Tôi có lỗi")).toEqual([]);
+});
+
 it("exposes only metadata and selects custom skills by folded description, not body text", async () => {
   const file = md("atlas", ">-\n  Import customer records\n  from parquet archives.", "private copper kettle");
   const [id] = await install([file]);

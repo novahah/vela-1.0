@@ -102,6 +102,7 @@ export async function readMarkdown(file) {
   try {
     const text = new TextDecoder("utf-8", { fatal: true }).decode(await file.arrayBuffer());
     if (text.includes("\0")) return { error: "encoding" };
+    if (!text.trim()) return { error: "empty" };
     return text.length > TEXT_LIMIT ? { error: "length" } : { text };
   } catch {
     return { error: "encoding" };

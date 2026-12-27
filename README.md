@@ -1,4 +1,4 @@
-# Vela 1.0.0
+# Vela 1.0.1
 
 ## English
 
@@ -6,13 +6,26 @@
 
 Each provider sets its own free usage limits. Some offer both free and paid models. Connections you add yourself or saved previously may incur charges.
 
+[Download for Linux or Windows](https://github.com/novahah/vela-1.0/releases/latest) · Node.js 22.24.0 or later. Version 1.0.0 needs a manual upgrade. From 1.0.1, the local dashboard checks GitHub for new stable releases but never installs updates automatically.
+
 ## Tiếng Việt
 
 **Danh mục mặc định của Vela chỉ tổng hợp các nhà cung cấp AI có lựa chọn miễn phí.** Vela chạy trên máy của bạn và cung cấp một địa chỉ API dùng chung cho các công cụ lập trình. Từ bảng điều khiển tiếng Việt, bạn có thể chuyển mô hình, theo dõi mức sử dụng và lưu hướng dẫn riêng cho từng mô hình.
 
 Mỗi nhà cung cấp tự quy định hạn mức miễn phí. Một số nơi có cả mô hình miễn phí và trả phí. Các kết nối bạn tự thêm hoặc đã lưu từ trước có thể phát sinh chi phí.
 
-Để đặt hướng dẫn riêng, dán nội dung Markdown vào ô **AGENTS.md** của hồ sơ trợ lý, gán mô hình, bật và lưu. Vela không tự đọc tệp trên máy theo tên. **Thư viện kỹ năng** giúp soạn và lưu hướng dẫn dùng lại.
+## Tải và cập nhật
+
+**[Tải Vela cho Linux và Windows](https://github.com/novahah/vela-1.0/releases/latest)**. Cần Node.js từ 22.24.0. Giải nén toàn bộ gói, chạy `./vela` trên Linux hoặc `.\vela.cmd` trên Windows. Xem [hướng dẫn](cli/README.md).
+
+- **Đang dùng 1.0.0:** bản cũ không có chức năng kiểm tra cập nhật. Dừng Vela, sao lưu thư mục dữ liệu rồi giải nén bản mới vào thư mục khác và chạy với cùng `DATA_DIR`. Không chạy hai bản cùng lúc trên một thư mục dữ liệu.
+- **Từ 1.0.1:** khi mở bảng điều khiển trực tiếp trên máy, Vela kiểm tra bản ổn định mới nhất trên GitHub. Kết quả được lưu trong bộ nhớ 6 giờ. Chọn **Tải bản cập nhật** hoặc **Để sau**. Không tự tải gói, cài đặt hay khởi động lại. Đặt `VELA_CHECK_UPDATES=0` trước khi chạy để tắt kiểm tra.
+
+## Đưa hướng dẫn và kỹ năng vào yêu cầu AI
+
+1. Mở **Hồ sơ trợ lý**, bật tính năng, tạo hoặc chọn hồ sơ, gán đúng mô hình hoặc bí danh. Tại **AGENTS.md**, chọn **Nhập .md** (kể cả `agen.md`) hoặc dán nội dung. Bật hồ sơ rồi **Lưu thay đổi**. Vela gửi nội dung đã lưu, không tự đọc đường dẫn hoặc đồng bộ tệp trên ổ đĩa. Ghi chú dùng lại không được gửi.
+2. Trong **Thư viện kỹ năng**, chọn **Bật Auto Skill cho lần tải Markdown tiếp theo** trước khi tải tệp tin cậy. Với tệp đã lưu, mở **Auto Skill**, bật và tích chọn kỹ năng. Có thể thử một yêu cầu mẫu hoặc gọi đích danh bằng `@ten-skill`. Khi yêu cầu cục bộ khớp, Vela gửi toàn văn tối đa hai kỹ năng (tổng 16.384 ký tự) đến nhà cung cấp, không gửi cấu hình MCP.
+3. Gửi yêu cầu từ ứng dụng trỏ tới API Vela trên máy. Hướng dẫn và kỹ năng không áp dụng cho trang trò chuyện mở trực tiếp trên website của nhà cung cấp.
 
 ## Mã nguồn
 
@@ -31,7 +44,7 @@ npm run dev
 
 Mở <http://127.0.0.1:20127/dashboard/providers>. Dùng thư mục `DATA_DIR` riêng nếu đang chạy một bản khác. Dựng bản CLI bằng `npm --prefix cli run build`. Cổng mặc định của bản CLI là `20128`.
 
-Kho này chỉ chứa mã nguồn. Nếu cần tích hợp yêu cầu thông tin xác thực, đặt biến môi trường tương ứng theo [.env.example](.env.example) cho tiến trình Vela. Không đưa khóa, cookie, dữ liệu cá nhân hay bản sao lưu vào Git.
+Các gói dựng sẵn nằm ở mục Releases. Nếu cần tích hợp yêu cầu thông tin xác thực, đặt biến môi trường tương ứng theo [.env.example](.env.example) cho tiến trình Vela. Không đưa khóa, cookie, dữ liệu cá nhân hay bản sao lưu vào Git.
 
 ## Đóng góp
 

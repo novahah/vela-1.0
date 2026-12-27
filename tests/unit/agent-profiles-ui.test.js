@@ -60,6 +60,7 @@ describe("Agent Profiles editor", () => {
     const fetch = fetchStub();
     const text = "# Bài viết\n![image](https://example.invalid/a)\n<b>raw text</b>";
     expect(await readMarkdown(new File([text], "AGENTS.MD"))).toEqual({ text });
+    expect(await readMarkdown(new File(["  "], "agen.md"))).toEqual({ error: "empty" });
     expect(await readMarkdown(new File([text], "example.txt"))).toEqual({ error: "type" });
     expect(await readMarkdown(new File([new Uint8Array([255])], "bad.md"))).toEqual({ error: "encoding" });
     expect(await readMarkdown(new File(["a".repeat(TEXT_LIMIT + 1)], "big.md"))).toEqual({ error: "length" });

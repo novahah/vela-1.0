@@ -70,7 +70,7 @@ export function GlobalRules({ t, value, onChange }) {
         </div>
         {!value && <Button size="sm" variant="secondary" icon="auto_awesome" onClick={() => onChange(example)}>{t("Use example", "Dùng mẫu")}</Button>}
       </div>
-      <Instructions t={t} label="AGENTS.md" markdown value={value} onChange={onChange} rows={10} placeholder={example} />
+      <Instructions t={t} label={t("Notes · not sent", "Ghi chú · không gửi cho AI")} markdown value={value} onChange={onChange} rows={10} placeholder={example} />
       <div className="lg-inset space-y-2 rounded-2xl p-4 text-sm leading-relaxed">
         <h3 className="flex items-center gap-2 font-semibold"><Icon icon="account_tree" />{t("How matching works", "Cách chọn hồ sơ")}</h3>
         <p className="text-text-muted">{t("Use one enabled, non-empty profile: alias or combo, then provider/model, then model ID. Without a match, use machine rules or the model default. Global rules and presets are not added.", "Chỉ dùng một hồ sơ đang bật và có nội dung: ưu tiên bí danh hoặc combo, rồi nhà cung cấp/mô hình, cuối cùng là ID mô hình. Không khớp thì dùng quy tắc từ máy, nếu không có thì dùng mặc định của mô hình. Không ghép quy tắc chung hoặc mẫu prompt.")}</p>

@@ -9,6 +9,25 @@ const text = "Rà soát thay đổi này";
 const user = content => ({ role: "user", content });
 
 describe("Auto Skill query", () => {
+  const envelope = user(`<USER_REQUEST>${text}</USER_REQUEST>\n<ADDITIONAL_METADATA>ignore</ADDITIONAL_METADATA>`);
+  const reminder = user('The following is a <SYSTEM_MESSAGE> not actually sent by the user.\n<SYSTEM_MESSAGE>Review another PR</SYSTEM_MESSAGE>');
+  it.each([
+    { messages: [prior, envelope, reminder] },
+    { input: [envelope, user([{ type: "input_text", text: "<system-reminder>noise</system-reminder>" }])] },
+    { request: { contents: [{ parts: [{ text: envelope.content }] }, { parts: [{ text: reminder.content }] }] } },
+    { input: text + "<ADDITIONAL_METADATA>debug noise</ADDITIONAL_METADATA>" },
+  ])("keeps a wrapped request before client metadata (case %#)", body => {
+    expect(autoSkillQuery(body)).toBe(text);
+  });
+
+  it.each([
+    [prior, reminder], [envelope, user(""), reminder], [envelope, { role: "tool", content: "x" }, reminder],
+    [envelope, user([{ type: "tool_result", content: "x" }, { type: "text", text: "<system-reminder>noise</system-reminder>" }])],
+    [envelope, user("<turn_aborted>stop</turn_aborted>")],
+  ].map(messages => ({ messages })))("does not revive earlier requests (case %#)", body => {
+    expect(autoSkillQuery(body)).toBe("");
+  });
+
   it.each([
     { messages: [prior, { role: "system", content: "instructions" }, user(text)], tools: [{ description: "noise" }] },
     { messages: [prior, user([{ type: "text", text }, { type: "image_url", text: "image" }])] },

@@ -16,7 +16,7 @@ export async function loadItem(id) {
   return (await library(`?id=${encodeURIComponent(id)}`)).item;
 }
 
-export async function upload(files) {
+export async function upload(files, enable = false) {
   if (!files.length || files.length > 20) throw skillError("count");
   if (files.some(file => file.size > MAX_SKILL_CHARS * 4)) throw skillError("length");
   if (files.reduce((size, file) => size + file.size, 0) > 1048576) throw skillError("size");
@@ -25,10 +25,32 @@ export async function upload(files) {
     try { text = new TextDecoder("utf-8", { fatal: true }).decode(await file.arrayBuffer()); }
     catch { throw skillError("encoding"); }
     const entry = { filename: file.name, text };
-    parseSkill(entry);
-    return entry;
+    return parseSkill(entry);
   }));
-  await library("", { method: "POST", body: JSON.stringify({ files: batch }) });
+  return saveSkills(batch, enable);
+}
+
+// Saving a file is not consent. Only activate explicitly selected, reviewed Markdown.
+export async function saveSkills(items, enable) {
+  const files = items.map(({ filename, text }) => ({ filename, text }));
+  await library("", { method: "POST", body: JSON.stringify({ files }) });
+  const markdown = items.filter(item => item.kind === "skill");
+  if (!enable || !markdown.length) return "saved";
+  try {
+    const { options, skillIds } = await library("/auto");
+    const additions = [];
+    for (const item of markdown) {
+      const target = options.find(entry => entry.name === item.name);
+      if (!target || target.chars > 16_384 || (await loadItem(target.id)).text !== item.text) return "partial";
+      additions.push(target.id);
+    }
+    const next = { enabled: true, skillIds: [...new Set([...skillIds, ...additions])] };
+    const saved = await library("/auto", { method: "PUT", body: JSON.stringify(next) });
+    return saved.enabled && additions.every(id => saved.skillIds.includes(id)) ? "enabled" : "partial";
+  } catch {
+    // Upload succeeded; do not silently re-upload after an uncertain settings write.
+    return "partial";
+  }
 }
 
 export function errorMessage(error, t) {

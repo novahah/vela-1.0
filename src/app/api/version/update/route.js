@@ -2,7 +2,7 @@
 // package or stop a running gateway on behalf of an update request.
 export async function POST() {
   return Response.json(
-    { success: false, message: "Automatic updates are unavailable. Rebuild Vela from local source." },
+    { success: false, message: "Vela không tự cài đặt. Hãy tải bản mới từ https://github.com/novahah/vela-1.0/releases/latest." },
     { status: 410 },
   );
 }

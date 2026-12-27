@@ -11,10 +11,11 @@ const scripts = import.meta.dirname;
 const root = path.resolve(scripts, '../..');
 const cli = path.join(root, 'cli');
 const dist = path.join(root, 'dist');
-const version = '1.0.0';
-const folder = `vela-${version}`;
 const json = file => JSON.parse(fs.readFileSync(file, 'utf8'));
 const pkg = json(path.join(cli, 'package.json'));
+const version = pkg.version;
+if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error('Phiên bản phát hành không hợp lệ.');
+const folder = `vela-${version}`;
 const [major, minor] = process.versions.node.split('.').map(Number);
 if (process.platform !== 'linux' || major < 22 || (major === 22 && minor < 24)) {
   throw new Error('Hãy đóng gói trên Linux với Node.js từ 22.24.0 trở lên và bsdtar.');
@@ -143,7 +144,7 @@ try {
         fs.chmodSync(path.join(stage, tray), 0o755);
       } else console.warn('Thiếu tiện ích systray2 cho Linux. Vela vẫn chạy nhưng không có biểu tượng trên khay hệ thống.');
     }
-        const guide = [`Vela ${version} — Hướng dẫn sử dụng trên ${linux ? 'Linux' : 'Windows'}`, '',
+    const guide = [`Vela ${version} — Hướng dẫn sử dụng trên ${linux ? 'Linux' : 'Windows'}`, '',
       '1. Cài Node.js từ phiên bản 22.24.0 trở lên tại https://nodejs.org/ nếu máy chưa có.',
       '   Sau khi cài, mở lại cửa sổ dòng lệnh và chạy node --version để kiểm tra.',
       '2. Giải nén toàn bộ gói. Giữ nguyên cấu trúc thư mục.',
@@ -153,6 +154,8 @@ try {
         : '4. Mở PowerShell trong thư mục đã giải nén và chạy .\\vela.cmd hoặc nhấp đúp vào vela.cmd.',
       '5. Mở bảng điều khiển tại http://127.0.0.1:20128/dashboard', '',
       `Xem trợ giúp: ${start} --help`, `Chạy không mở trình duyệt: ${start} --no-browser`,
+      'Từ 1.0.1, bảng điều khiển thông báo khi có bản ổn định mới trên GitHub. Không tự cài đặt.',
+      'Đặt VELA_CHECK_UPDATES=0 trước khi khởi chạy để tắt kiểm tra. Sao lưu dữ liệu trước khi nâng cấp.',
       'Nhấn Ctrl+C để dừng máy chủ trong cửa sổ dòng lệnh.',
       `Thư mục dữ liệu mặc định: ${linux ? '~/.vela' : '%APPDATA%\\vela'}`,
       'Để đổi thư mục dữ liệu, đặt biến môi trường DATA_DIR thành đường dẫn tuyệt đối.',
