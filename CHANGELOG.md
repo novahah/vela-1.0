@@ -1,3 +1,9 @@
+# Vela 1.1.0
+
+- Tìm theo tên, tiền tố hoặc trạng thái trên trang Kết nối AI. Đếm kết nối đang bật, báo riêng kết quả hỗn hợp, lỗi và chưa kiểm tra. Phân biệt kết quả API với phiên Web và OpenCode Infinite.
+- Hiển thị tiến độ khi kiểm tra lần lượt. Cho phép dừng hàng đợi và bỏ qua kết quả đến muộn. Tránh kiểm tra trùng lặp và giới hạn số lượt kiểm tra mô hình đồng thời.
+- Gộp yêu cầu tra cứu bản phát hành từ nhiều thẻ. Thử lại sớm hơn khi GitHub trả dữ liệu không dùng được. Chỉ liên kết đến thẻ ổn định hợp lệ trong kho Vela, không tự cài đặt.
+
 # Vela 1.0.9
 
 - Kiểm tra dữ liệu trong bản sao lưu trước khi nhập, gồm tiền tố dịch vụ trùng, nhóm mô hình, bí danh và bảng giá. Không đưa nội dung tệp vào thông báo lỗi phân tích.

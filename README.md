@@ -1,8 +1,10 @@
-# Vela 1.0.9
+# Vela 1.1.0
 
 ## English
 
 **Vela’s default catalog lists only AI providers that offer free access.** Vela runs on your computer and gives your coding tools a single API endpoint. Use the Vietnamese dashboard to switch models, track usage, and save separate instructions for each model.
+
+Connection filters show saved API results, not a live check of your web session. Stopping a check cancels the queue, but a request already sent can still count toward your usage.
 
 Each provider sets its own free usage limits. Some offer both free and paid models. Connections you add yourself or saved previously may incur charges.
 
@@ -13,6 +15,12 @@ Each provider sets its own free usage limits. Some offer both free and paid mode
 **Danh mục mặc định của Vela chỉ tổng hợp các nhà cung cấp AI có lựa chọn miễn phí.** Vela chạy trên máy của bạn và cung cấp một địa chỉ API dùng chung cho các công cụ lập trình. Từ bảng điều khiển tiếng Việt, bạn có thể chuyển mô hình, theo dõi mức sử dụng và lưu hướng dẫn riêng cho từng mô hình.
 
 Mỗi nhà cung cấp tự quy định hạn mức miễn phí. Một số nơi có cả mô hình miễn phí và trả phí. Các kết nối bạn tự thêm hoặc đã lưu từ trước có thể phát sinh chi phí.
+
+## Kiểm tra kết nối AI
+
+1. Tìm theo tên dịch vụ, tiền tố hoặc trạng thái, có thể gõ không dấu. Chọn **Có kết nối lỗi**, **Có kết nối chưa kiểm tra** hoặc **Kết quả hỗn hợp** để tìm dịch vụ cần xem. Một dịch vụ có thể thuộc nhiều bộ lọc.
+2. Xem số kết nối đang bật và kết quả đã lưu trong danh sách. Đây không phải phép thử trực tiếp. Kết quả API không xác nhận phiên đăng nhập Web hay trạng thái OpenCode Infinite.
+3. Mở dịch vụ, chọn **Kiểm tra lần lượt** để xem tiến độ. **Dừng kiểm tra** ngăn các lượt tiếp theo. Yêu cầu đã gửi vẫn có thể hoàn tất và tính vào hạn mức.
 
 ## Ruler và kết nối
 
@@ -31,7 +39,7 @@ Mỗi nhà cung cấp tự quy định hạn mức miễn phí. Một số nơi 
 **[Tải Vela cho Linux và Windows](https://github.com/novahah/vela-1.0/releases/latest)**. Cần Node.js từ 22.24.0. Giải nén toàn bộ gói, chạy `./vela` trên Linux hoặc `.\vela.cmd` trên Windows. Xem [hướng dẫn](cli/README.md).
 
 - **Đang dùng 1.0.0:** bản cũ không có chức năng kiểm tra cập nhật. Dừng Vela, sao lưu thư mục dữ liệu rồi giải nén bản mới vào thư mục khác và chạy với cùng `DATA_DIR`. Không chạy hai bản cùng lúc trên một thư mục dữ liệu.
-- **Từ 1.0.1:** khi mở bảng điều khiển trực tiếp trên máy, Vela kiểm tra bản ổn định mới nhất trên GitHub. Kết quả được lưu trong bộ nhớ 6 giờ. Chọn **Tải bản cập nhật** hoặc **Để sau**. Không tự tải gói, cài đặt hay khởi động lại. Đặt `VELA_CHECK_UPDATES=0` trước khi chạy để tắt kiểm tra.
+- **Từ 1.0.1:** khi mở bảng điều khiển trực tiếp trên máy, Vela kiểm tra bản ổn định mới nhất trên GitHub. Vela lưu kết quả hợp lệ trong bộ nhớ 6 giờ. Nếu tra cứu thất bại, lần kiểm tra tiếp theo có thể thử lại sau 15 phút. Chọn **Tải bản cập nhật** hoặc **Để sau**. Không tự tải gói, cài đặt hay khởi động lại. Đặt `VELA_CHECK_UPDATES=0` trước khi chạy để tắt kiểm tra.
 
 ## Đưa hướng dẫn và kỹ năng vào yêu cầu AI
 

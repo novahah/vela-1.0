@@ -7,19 +7,9 @@ import ProviderIcon from "@/shared/components/ProviderIcon";
 import { AI_PROVIDERS, FREE_PROVIDERS, OAUTH_PROVIDERS } from "@/shared/constants/providers";
 import { useNotificationStore } from "@/store/notificationStore";
 import AddCompatibleModal from "./components/AddCompatibleModal";
-import { buildCards, webApps, normalizeSearch, splitCards } from "./catalogView";
+import { buildCards, checkResult, filterCatalog, healthSummary, splitCards } from "./catalogView";
 
 const accountProviders = { ...OAUTH_PROVIDERS, ...FREE_PROVIDERS };
-const groups = [
-  ["all", "Tất cả", () => true],
-  ["saved", "Đã cấu hình", c => c.stats.total > 0],
-  ["active", "Đang bật", c => !c.stats.allDisabled && (c.stats.total || c.info.noAuth)],
-  ["off", "Đã tắt", c => c.stats.allDisabled],
-  ["new", "Chưa kết nối", c => c.state === "new"],
-  ["free", "Có gói miễn phí", c => !c.info.custom && !c.info.savedOnly],
-  ["custom", "Tự thêm", c => c.info.custom],
-  ["errors", "Cần kiểm tra", c => c.state === "error"],
-];
 
 function Logo({ id, name }) {
   return <span className="v-logo" aria-hidden="true"><ProviderIcon providerId={id} alt="" size={28} fallbackText={name.slice(0, 2)} /></span>;
@@ -51,10 +41,8 @@ export default function ProvidersPage() {
     return () => controller.abort();
   }, [load]);
   const cards = useMemo(() => data ? buildCards(AI_PROVIDERS, data.nodes, data.connections) : [], [data]);
-  const selected = groups.find(([id]) => id === group);
-  const search = normalizeSearch(query);
-  const filtered = cards.filter(selected[2]).filter(c => c.search.includes(search));
-  const sites = group === "all" ? webApps.filter(w => normalizeSearch(`${w.name} web ${w.name === "Claude" ? "Claude Code" : ""}`).includes(search)) : [];
+  const { filtered, filters, sites } = filterCatalog(cards, query, group);
+  const summary = healthSummary(filtered);
   async function checkConnections(items) {
     if (busy) return;
     const targets = items.filter(c => c.stats.total && !c.stats.allDisabled);
@@ -69,7 +57,7 @@ export default function ProvidersPage() {
             body: JSON.stringify({ mode: "provider", providerId: info.id }) });
           const result = await res.json();
           if (!res.ok || !Array.isArray(result.results)) throw new Error();
-          rows.push(...result.results.map(item => ({ ...item, name: info.name })));
+          rows.push(...result.results.map(item => checkResult(info.name, item)));
         } catch { rows.push({ name: info.name, valid: false, unavailable: true }); }
       }
       setReport({ name: targets.length === 1 ? targets[0].info.name : "kết nối", items: rows });
@@ -94,13 +82,16 @@ export default function ProvidersPage() {
   if (!data) return <CardSkeleton />;
   return <div className="v-hub">
     <div className="v-toolbar v-catalog-tools">
-      <label className="v-find"><span aria-hidden="true" className="material-symbols-outlined">search</span><input type="search" aria-label="Tìm dịch vụ" placeholder="Tìm tên hoặc tiền tố…" value={query} onChange={e => setQuery(e.target.value)} /></label>
+      <label className="v-find"><span aria-hidden="true" className="material-symbols-outlined">search</span><input type="search" aria-label="Tìm dịch vụ" placeholder="Tìm tên, tiền tố, trạng thái…" value={query} onChange={e => setQuery(e.target.value)} /></label>
       <select aria-label="Lọc dịch vụ" value={group} onChange={e => setGroup(e.target.value)}>
-        {groups.map(([id, label, match]) => <option key={id} value={id}>{label} ({cards.filter(match).length})</option>)}
+        {filters.map(({ id, label, count }) => <option key={id} value={id}>{label} ({count})</option>)}
       </select>
       <Button variant="ghost" icon="refresh" aria-label="Làm mới" title="Làm mới" className="px-3" onClick={() => load()} disabled={!!busy} />
       <Button icon="add" onClick={() => setModal("choose")}>Thêm API</Button>
     </div>
+    {summary.total > 0 && <p role="status" className="text-sm text-text-muted">
+      <strong>Kết nối trong danh sách:</strong> {summary.enabled}/{summary.total} đang bật · {summary.good} tốt · {summary.failed} lỗi · {summary.pending} chưa kiểm tra
+    </p>}
     <Modal isOpen={modal === "choose"} onClose={() => setModal("")} title="Thêm API tương thích">
       <div className="grid gap-3 sm:grid-cols-2">
         <Button variant="secondary" onClick={() => setModal("openai")}>API OpenAI</Button>
@@ -117,11 +108,13 @@ export default function ProvidersPage() {
         const href = `/dashboard/providers/${encodeURIComponent(info.id)}`;
         return <article key={info.id} className="v-card lg-surface">
           <div className="v-head">
-            <Link href={href} prefetch={false} aria-label={`Quản lý ${info.name}`}>
+            <Link href={href} prefetch={false}>
+              <span className="sr-only">Quản lý </span>
               <Logo id={info.iconId || info.id} name={info.name}/>
               <div><h3 data-i18n-skip="true">{info.name}</h3>
-                <span className={`v-status ${state}`}>{stats.total ? `${stats.total} kết nối` : label}{state === "error" ? ` · ${label}` : ""}</span>
-                {info.id === "opencode" && <small className="block mt-1">OpenCode Infinite · Trạng thái</small>}
+                {stats.total > 0 && <small className="block mt-1">{stats.enabled}/{stats.total} kết nối đang bật</small>}
+                <span className={`v-status ${state === "open" ? "pending" : state}`}>{state === "partial" && "Hỗn hợp: "}{label}</span>
+                {card.separateService && <small className="block mt-1">{card.separateService} · Chưa kiểm tra tại đây</small>}
               </div>
             </Link>
             {stats.total > 0 && <Toggle title={`Bật hoặc tắt ${info.name}`} size="sm" checked={!stats.allDisabled} disabled={!!busy} onChange={active => update(card, active)} />}
@@ -136,19 +129,19 @@ export default function ProvidersPage() {
       })}</div>
     </section>)}
     {sites.length > 0 && <section className="v-web" aria-labelledby="web-apps"><h2 id="web-apps">Trò chuyện trên web</h2>
-      <p>Mở trang chính thức trong thẻ mới. Tài khoản web không cấp quyền API.</p>
+      <p>Mở trang chính thức trong thẻ mới. Tài khoản web không cấp quyền API. Kết quả kiểm tra API không xác nhận phiên web.</p>
       <div>{sites.map(w => {
-        const linked = w.prefix && cards.find(c => c.info.custom && c.info.alias?.trim().toLowerCase() === w.prefix);
+        const linked = w.prefix && cards.find(c => c.webPrefix === w.prefix);
         return <article key={w.name}><a href={w.url} target="_blank" rel="noopener noreferrer"><Logo id={w.icon} name={w.name}/>{w.name}<span aria-hidden="true">↗</span></a>
-          {linked && <Link href={`/dashboard/providers/${encodeURIComponent(linked.info.id)}?panel=models`}>Mô hình · {linked.label}</Link>}
-          {w.name === "Claude" && <Link href="/dashboard/cli-tools">Cấu hình Claude Code</Link>}
+          {linked && <Link prefetch={false} href={`/dashboard/providers/${encodeURIComponent(linked.info.id)}?panel=models`}>Mô hình API · {linked.label}</Link>}
+          {w.name === "Claude" && <Link prefetch={false} href="/dashboard/cli-tools">Cấu hình Claude Code</Link>}
           {!linked && ["ChatGPT", "Claude"].includes(w.name) && <button className="text-sm text-brand-600" type="button" onClick={() => setModal(w.name === "Claude" ? "anthropic" : "openai")}>Thêm API</button>}</article>;
       })}</div></section>}
     {!filtered.length && !sites.length && <div className="v-empty" role="status">Không có kết nối phù hợp. <button type="button" onClick={() => {setGroup("all");setQuery("");}}>Xem tất cả</button></div>}
     {["anthropic", "openai"].includes(modal) && <AddCompatibleModal key={modal} variant={modal} isOpen onClose={() => setModal("")} onCreated={created} />}
     <Modal isOpen={!!report} onClose={() => setReport(null)} title={`Kiểm tra ${report?.name || ""}`}>
       {!report?.items.length && <p>Không có kết nối đang bật.</p>}
-      {report?.items.map((item, i) => <p key={item.connectionId || i} className="py-2">{i+1}. {item.name}: {item.unavailable ? "Không nhận được kết quả" : item.valid ? "Thành công" : "Không thành công"} {item.statusCode ? `(HTTP ${item.statusCode})` : ""}{item.latencyMs != null && ` · ${item.latencyMs} ms`}</p>)}
+      {report?.items.map((item, i) => <p key={i} className="py-2">{i+1}. {item.name}: {item.unavailable ? "Không nhận được kết quả" : item.valid ? "Thành công" : "Không thành công"} {item.statusCode ? `(HTTP ${item.statusCode})` : ""}{item.latencyMs != null && ` · ${item.latencyMs} ms`}</p>)}
     </Modal>
   </div>;
 }

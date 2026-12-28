@@ -34,8 +34,7 @@ import AutoPingScheduleModal from "./AutoPingScheduleModal";
 import WebLoginButton, { WEB_LOGIN_PROVIDERS } from "../components/WebLoginButton.js";
 import MinimaxLeaseButton from "../components/MinimaxLeaseButton.js";
 import { getScheduleSlotLabels } from "@/shared/services/quotaPingSchedule";
-
-const ONE_BY_ONE_DELAY_MS = 1000;
+import { createCheckGuard, startConnectionChecks } from "./connectionChecks";
 
 const MCODE_LEASE_PROVIDERS = new Set(["minimax-code", "minimax-code-global"]);
 
@@ -44,18 +43,17 @@ const AUTO_PING_SETTINGS_KEYS = {
   codex: "codexAutoPing",
 };
 
-function sleep(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
 const RECONNECT_UNSUPPORTED_PROVIDERS = new Set(["kiro", "cursor", "zed", "gitlab", "codex", "xai", "trae", "windsurf", "xiaomi-mimo"]);
 
 export default function ProviderDetailPage() {
-  const params = useParams();
+  const { id } = useParams();
+  return <ProviderDetail key={id} providerId={id} />;
+}
+
+function ProviderDetail({ providerId }) {
   const router = useRouter();
-  const providerId = params.id;
   const { getCaps } = useModelCaps();
-  const [connections, setConnections] = useState([]);
+  const [connections, setConnectionRows] = useState([]);
   const [loading, setLoading] = useState(true);
   const [providerNode, setProviderNode] = useState(null);
   const [proxyPools, setProxyPools] = useState([]);
@@ -76,7 +74,8 @@ export default function ProviderDetailPage() {
   const [headerImgError, setHeaderImgError] = useState(false);
   const [modelTestResults, setModelTestResults] = useState({});
   const [modelsTestError, setModelsTestError] = useState("");
-  const [testingModelIds, setTestingModelIds] = useState(() => new Set());
+  const modelChecks = useRef(new Map());
+  const latestModelCheck = useRef(null);
   const [showAddCustomModel, setShowAddCustomModel] = useState(false);
   const [selection, setSelectedConnectionIds] = useState([]);
   const selectedConnectionIds = selection.filter(id => connections.some(conn => conn.id === id));
@@ -91,17 +90,25 @@ export default function ProviderDetailPage() {
   const [catalog, setCatalog] = useState(null);
   const [kiloFreeModels, setKiloFreeModels] = useState([]);
   const [disabledModelIds, setDisabledModelIds] = useState([]);
+  const disabledRead = useRef(0);
+  const [modelsReady, setModelsReady] = useState(false);
+  const [modelGuard] = useState(() => createCheckGuard(setModelsReady, false));
+  const [connectionsReady, setConnectionsReady] = useState(true);
+  const [connectionGuard] = useState(() => createCheckGuard(setConnectionsReady));
   const [confirmState, setConfirmState] = useState(null);
   const [showAgRiskModal, setShowAgRiskModal] = useState(false);
-  const [oneByOneRunning, setOneByOneRunning] = useState(false);
-  const [oneByOneStopping, setOneByOneStopping] = useState(false);
-  const [oneByOneCurrentConnectionId, setOneByOneCurrentConnectionId] = useState(null);
-  const [oneByOneResults, setOneByOneResults] = useState({});
   const [oneByOneSummary, setOneByOneSummary] = useState(null);
-  const stopOneByOneRef = useRef(false);
+  const oneByOneRunning = !oneByOneSummary?.stopped && oneByOneSummary?.remaining > 0;
+  const checkRun = useRef(null);
+  const hasActiveConnection = connectionsReady && connections.some(c => c.isActive !== false);
   const [importingQoderModels, setImportingQoderModels] = useState(false);
   const [importingClineModels, setImportingClineModels] = useState(false);
   const { copied, copy } = useCopyToClipboard();
+
+  useEffect(() => () => checkRun.current?.dispose(), []);
+  useEffect(() => {
+    checkRun.current?.updateConnections(connections);
+  }, [connections]);
 
   const AG_RISK_STORAGE_KEY = "vela.ag_risk_confirmed";
 
@@ -232,67 +239,81 @@ export default function ProviderDetailPage() {
     ? (providerNode?.prefix || providerId)
     : providerAlias;
 
+  const cancelModelChecks = useCallback(() => {
+    for (const controller of modelChecks.current.values()) controller.abort();
+    modelChecks.current.clear();
+    latestModelCheck.current = null;
+  }, []);
+  useEffect(() => cancelModelChecks, [cancelModelChecks]);
+
+  const resetModelChecks = useCallback(() => {
+    cancelModelChecks();
+    setModelTestResults({});
+    setModelsTestError("");
+  }, [cancelModelChecks]);
+
+  const setConnections = useCallback((rows) => {
+    resetModelChecks();
+    setConnectionRows(rows);
+  }, [resetModelChecks]);
+
   const fetchDisabledModels = useCallback(async () => {
+    const read = ++disabledRead.current;
+    modelGuard.setKnown(false);
     try {
       const res = await fetch(`/api/models/disabled?providerAlias=${encodeURIComponent(providerStorageAlias)}`, { cache: "no-store" });
       const data = await res.json();
-      if (res.ok) setDisabledModelIds(data.ids || []);
-    } catch (error) {
-      console.log("Error fetching disabled models:", error);
+      if (read !== disabledRead.current) return;
+      if (!res.ok || !Array.isArray(data?.ids)) throw new Error("Invalid disabled model list");
+      resetModelChecks();
+      setDisabledModelIds(data.ids);
+      modelGuard.setKnown(true);
+    } catch {
+      if (read === disabledRead.current) setModelsTestError("Chưa tải được danh sách mô hình đã tắt. Hãy tải lại trang trước khi kiểm tra.");
     }
-  }, [providerStorageAlias]);
+  }, [providerStorageAlias, resetModelChecks, modelGuard]);
 
-  const handleDisableModel = async (modelId) => {
+  const changeDisabledModels = async (url, options) => {
+    const finish = modelGuard.beginChange();
+    resetModelChecks();
     try {
-      const res = await fetch("/api/models/disabled", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ providerAlias: providerStorageAlias, ids: [modelId] }),
-      });
-      if (res.ok) await fetchDisabledModels();
+      await fetch(url, options);
     } catch (error) {
-      console.log("Error disabling model:", error);
+      console.log("Error updating disabled models:", error);
+    } finally {
+      // Even a lost response can mean the mutation was applied.
+      await fetchDisabledModels();
+      finish();
     }
   };
 
-  const handleEnableModel = async (modelId) => {
-    try {
-      const res = await fetch(`/api/models/disabled?providerAlias=${encodeURIComponent(providerStorageAlias)}&id=${encodeURIComponent(modelId)}`, { method: "DELETE" });
-      if (res.ok) await fetchDisabledModels();
-    } catch (error) {
-      console.log("Error enabling model:", error);
-    }
-  };
+  const disableModels = (ids) => changeDisabledModels("/api/models/disabled", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ providerAlias: providerStorageAlias, ids }),
+  });
 
-  const handleDisableAll = async (ids) => {
+  const handleEnableModel = (modelId) => changeDisabledModels(
+    `/api/models/disabled?providerAlias=${encodeURIComponent(providerStorageAlias)}&id=${encodeURIComponent(modelId)}`,
+    { method: "DELETE" }
+  );
+
+  const handleDisableAll = (ids) => {
     if (!ids.length) return;
     setConfirmState({
       title: "Disable All Models",
       message: `Disable all ${ids.length} model(s)?`,
-      onConfirm: async () => {
+      onConfirm: () => {
         setConfirmState(null);
-        try {
-          const res = await fetch("/api/models/disabled", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ providerAlias: providerStorageAlias, ids }),
-          });
-          if (res.ok) await fetchDisabledModels();
-        } catch (error) {
-          console.log("Error disabling all models:", error);
-        }
+        return disableModels(ids);
       }
     });
   };
 
-  const handleEnableAll = async () => {
-    try {
-      const res = await fetch(`/api/models/disabled?providerAlias=${encodeURIComponent(providerStorageAlias)}`, { method: "DELETE" });
-      if (res.ok) await fetchDisabledModels();
-    } catch (error) {
-      console.log("Error enabling all models:", error);
-    }
-  };
+  const handleEnableAll = () => changeDisabledModels(
+    `/api/models/disabled?providerAlias=${encodeURIComponent(providerStorageAlias)}`,
+    { method: "DELETE" }
+  );
 
   // Define callbacks BEFORE the useEffect that uses them
   const fetchAliases = useCallback(async () => {
@@ -380,7 +401,7 @@ export default function ProviderDetailPage() {
     } finally {
       setLoading(false);
     }
-  }, [providerId, isCompatible]);
+  }, [providerId, isCompatible, setConnections]);
 
   const handleUpdateNode = async (formData) => {
     try {
@@ -744,97 +765,17 @@ export default function ProviderDetailPage() {
     }
   };
 
-  const handleRunOneByOneTest = async () => {
-    const queue = connections.filter(c => c.isActive !== false);
-    if (oneByOneRunning || queue.length === 0) return;
-
-    const queuedState = Object.fromEntries(
-      queue.map((connection) => [connection.id, { state: "queued", error: null }]),
-    );
-
-    stopOneByOneRef.current = false;
-    setOneByOneRunning(true);
-    setOneByOneStopping(false);
-    setOneByOneCurrentConnectionId(null);
-    setOneByOneResults(queuedState);
-    setOneByOneSummary({ total: queue.length, completed: 0, passed: 0, failed: 0, stopped: false });
-
-    let passed = 0;
-    let failed = 0;
-
-    try {
-      for (let index = 0; index < queue.length; index += 1) {
-        if (stopOneByOneRef.current) {
-          setOneByOneSummary({
-            total: queue.length,
-            completed: index,
-            passed,
-            failed,
-            stopped: true,
-          });
-          break;
-        }
-
-        const connection = queue[index];
-        setOneByOneCurrentConnectionId(connection.id);
-        setOneByOneResults((prev) => ({
-          ...prev,
-          [connection.id]: { state: "testing", error: null },
-        }));
-
-        try {
-          const res = await fetch(`/api/providers/${connection.id}/test`, { method: "POST" });
-          const data = await res.json();
-          const valid = !!data.valid;
-
-          if (valid) {
-            passed += 1;
-          } else {
-            failed += 1;
-          }
-
-          setOneByOneResults((prev) => ({
-            ...prev,
-            [connection.id]: {
-              state: valid ? "success" : "failed",
-              error: valid ? null : (data.error || null),
-            },
-          }));
-        } catch (error) {
-          failed += 1;
-          setOneByOneResults((prev) => ({
-            ...prev,
-            [connection.id]: {
-              state: "failed",
-              error: error.message || "Test failed",
-            },
-          }));
-        }
-
-        setOneByOneSummary({
-          total: queue.length,
-          completed: index + 1,
-          passed,
-          failed,
-          stopped: false,
-        });
-
-        if (index < queue.length - 1) {
-          await sleep(ONE_BY_ONE_DELAY_MS);
-        }
-      }
-    } finally {
-      setOneByOneCurrentConnectionId(null);
-      setOneByOneRunning(false);
-      setOneByOneStopping(false);
-      stopOneByOneRef.current = false;
-    }
+  const beginConnectionChange = (ids) => {
+    const finish = connectionGuard.beginChange();
+    checkRun.current?.skip(ids);
+    resetModelChecks();
+    return finish;
   };
 
-  const handleStopOneByOneTest = () => {
-    if (!oneByOneRunning) return;
-    stopOneByOneRef.current = true;
-    setOneByOneStopping(true);
+  const handleRunOneByOneTest = () => {
+    if (!connectionGuard.ready() || !hasActiveConnection || checkRun.current?.running) return;
+    checkRun.current?.dispose();
+    checkRun.current = startConnectionChecks(connections, setOneByOneSummary);
   };
 
   const handleDelete = async (id) => {
@@ -843,6 +784,7 @@ export default function ProviderDetailPage() {
       message: "Delete this connection?",
       onConfirm: async () => {
         setConfirmState(null);
+        const finish = beginConnectionChange([id]);
         try {
           const res = await fetch(`/api/providers/${id}`, { method: "DELETE" });
           if (res.ok) {
@@ -850,6 +792,8 @@ export default function ProviderDetailPage() {
           }
         } catch (error) {
           console.log("Error deleting connection:", error);
+        } finally {
+          finish();
         }
       }
     });
@@ -865,6 +809,7 @@ export default function ProviderDetailPage() {
         setConfirmState(null);
         let failed = 0;
         const idsToDelete = [...selectedConnectionIds];
+        const finish = beginConnectionChange(idsToDelete);
         for (const id of idsToDelete) {
           try {
             const res = await fetch(`/api/providers/${id}`, { method: "DELETE" });
@@ -876,6 +821,7 @@ export default function ProviderDetailPage() {
         }
         setConnections(prev => prev.filter(c => !idsToDelete.includes(c.id)));
         setSelectedConnectionIds([]);
+        finish();
         if (failed > 0) alert(`Deleted ${idsToDelete.length - failed} connection(s), ${failed} failed.`);
       }
     });
@@ -933,6 +879,7 @@ export default function ProviderDetailPage() {
   };
 
   const handleUpdateConnection = async (formData) => {
+    const finish = beginConnectionChange([selectedConnection.id]);
     try {
       const res = await fetch(`/api/providers/${selectedConnection.id}`, {
         method: "PUT",
@@ -945,10 +892,13 @@ export default function ProviderDetailPage() {
       }
     } catch (error) {
       console.log("Error updating connection:", error);
+    } finally {
+      finish();
     }
   };
 
   const handleUpdateConnectionStatus = async (id, isActive) => {
+    const finish = beginConnectionChange([id]);
     try {
       const res = await fetch(`/api/providers/${id}`, {
         method: "PUT",
@@ -960,6 +910,8 @@ export default function ProviderDetailPage() {
       }
     } catch (error) {
       console.log("Error updating connection status:", error);
+    } finally {
+      finish();
     }
   };
 
@@ -1137,7 +1089,7 @@ export default function ProviderDetailPage() {
                   setShowEditModal(true);
                 }}
                 onDelete={() => handleDelete(conn.id)}
-                oneByOneStatus={oneByOneResults[conn.id] || null}
+                oneByOneStatus={conn.isActive !== false ? oneByOneSummary?.results[conn.id] : null}
               />
             </div>
           </div>
@@ -1196,24 +1148,36 @@ export default function ProviderDetailPage() {
     </Modal>
   );
 
+  const canTestModel = (modelId) => modelsReady && connectionsReady
+    && (hasActiveConnection || (isFreeNoAuth && !connections.length))
+    && !disabledModelIds.includes("*") && !disabledModelIds.includes(modelId);
+
   const handleTestModel = async (modelId) => {
-    if (testingModelIds.has(modelId)) return;
-    setTestingModelIds((prev) => new Set(prev).add(modelId));
+    if (!connectionGuard.ready() || !modelGuard.ready() || !canTestModel(modelId) || modelChecks.current.has(modelId)) return;
+    const controller = new AbortController();
+    modelChecks.current.set(modelId, controller);
+    latestModelCheck.current = controller;
+    setModelTestResults(prev => ({ ...prev, [modelId]: "testing" }));
+    setModelsTestError("");
+    let error = "";
     try {
       const res = await fetch("/api/models/test", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ model: `${providerStorageAlias}/${modelId}` }),
+        signal: controller.signal,
       });
       const data = await res.json();
-      setModelTestResults((prev) => ({ ...prev, [modelId]: data.ok ? "ok" : "error" }));
-      setModelsTestError(data.ok ? "" : (data.error || "Model not reachable"));
+      if (!res.ok || data?.ok !== true) {
+        error = typeof data?.error === "string" && data.error ? data.error : "Không thể kết nối mô hình";
+      }
     } catch {
-      setModelTestResults((prev) => ({ ...prev, [modelId]: "error" }));
-      setModelsTestError("Network error");
-    } finally {
-      setTestingModelIds((prev) => { const n = new Set(prev); n.delete(modelId); return n; });
+      error = "Không nhận được phản hồi hợp lệ";
     }
+    if (controller.signal.aborted) return;
+    modelChecks.current.delete(modelId);
+    setModelTestResults(prev => ({ ...prev, [modelId]: error ? "error" : "ok" }));
+    if (latestModelCheck.current === controller) setModelsTestError(error);
   };
 
   const renderModelsSection = () => {
@@ -1230,7 +1194,7 @@ export default function ProviderDetailPage() {
           onDeleteAlias={handleDeleteAlias}
           onAddCustomModel={(modelId) => handleAddCustomModel(modelId, "llm", providerStorageAlias)}
           onDeleteCustomModel={(modelId) => handleDeleteCustomModel(modelId, "llm", providerStorageAlias)}
-          connections={connections}
+          connections={connectionsReady && modelsReady ? connections : []}
           isAnthropic={isAnthropicCompatible}
         />
       );
@@ -1272,8 +1236,8 @@ export default function ProviderDetailPage() {
               }
             }}
             testStatus={modelTestResults[model.id]}
-            onTest={connections.length > 0 || isFreeNoAuth ? () => handleTestModel(model.id) : undefined}
-            isTesting={testingModelIds.has(model.id)}
+            onTest={canTestModel(model.id) ? () => handleTestModel(model.id) : undefined}
+            isTesting={modelTestResults[model.id] === "testing"}
             isCustom
             isFree={false}
             caps={getCaps(`${providerId}/${model.id}`)}
@@ -1298,10 +1262,10 @@ export default function ProviderDetailPage() {
               onSetAlias={(alias) => handleSetAlias(model.id, alias, providerStorageAlias)}
               onDeleteAlias={() => handleDeleteAlias(existingAlias)}
               testStatus={modelTestResults[model.id]}
-              onTest={connections.length > 0 || isFreeNoAuth ? () => handleTestModel(model.id) : undefined}
-              isTesting={testingModelIds.has(model.id)}
+              onTest={canTestModel(model.id) ? () => handleTestModel(model.id) : undefined}
+              isTesting={modelTestResults[model.id] === "testing"}
               isFree={model.isFree}
-              onDisable={() => handleDisableModel(model.id)}
+              onDisable={() => disableModels([model.id])}
               caps={getCaps(`${providerId}/${model.id}`)}
               thinkingSuffix={resolveThinkingSuffix(model.id)}
             />
@@ -1584,7 +1548,7 @@ export default function ProviderDetailPage() {
                     variant="secondary"
                     icon="sync"
                     onClick={handleRunOneByOneTest}
-                    disabled={oneByOneRunning || !connections.some(c => c.isActive !== false)}
+                    disabled={oneByOneRunning || !hasActiveConnection}
                   >
                     {oneByOneRunning ? "Đang kiểm tra…" : "Kiểm tra lần lượt"}
                   </Button>
@@ -1593,10 +1557,9 @@ export default function ProviderDetailPage() {
                       size="sm"
                       variant="ghost"
                       icon="stop"
-                      onClick={handleStopOneByOneTest}
-                      disabled={oneByOneStopping}
+                      onClick={() => checkRun.current?.stop()}
                     >
-                      {oneByOneStopping ? "Stopping..." : "Stop"}
+                      Dừng kiểm tra
                     </Button>
                   )}
                 </>
@@ -1667,16 +1630,16 @@ export default function ProviderDetailPage() {
             <>
               {oneByOneSummary && (
                 <div className="mb-4 rounded-lg border border-black/10 bg-black/[0.02] px-3 py-2 text-xs text-text-muted dark:border-white/10 dark:bg-white/[0.03]">
-                  <div className="flex flex-wrap items-center gap-3">
-                    <span>Total: {oneByOneSummary.total}</span>
-                    <span>Completed: {oneByOneSummary.completed}</span>
-                    <span>Passed: {oneByOneSummary.passed}</span>
-                    <span>Failed: {oneByOneSummary.failed}</span>
+                  <div role="status" aria-atomic="true" className="flex flex-wrap items-center gap-3">
+                    <span>Đã kiểm tra: {oneByOneSummary.completed}/{oneByOneSummary.total}</span>
+                    <span>Thành công: {oneByOneSummary.passed}</span>
+                    <span>Thất bại: {oneByOneSummary.failed}</span>
+                    {oneByOneSummary.skipped > 0 && <span>Bỏ qua: {oneByOneSummary.skipped}</span>}
                     {oneByOneSummary.stopped && (
-                      <span className="text-amber-600 dark:text-amber-400">Stopped</span>
+                      <span className="text-amber-600 dark:text-amber-400">Đã dừng · Chưa kiểm tra: {oneByOneSummary.remaining}</span>
                     )}
-                    {oneByOneRunning && oneByOneCurrentConnectionId && (
-                      <span>Running: {connections.find((conn) => conn.id === oneByOneCurrentConnectionId)?.name || oneByOneCurrentConnectionId}</span>
+                    {oneByOneRunning && oneByOneSummary.currentId && (
+                      <span className="break-all">Đang kiểm tra: {connections.find(conn => conn.id === oneByOneSummary.currentId)?.name || `#${oneByOneSummary.completed + 1}`}</span>
                     )}
                   </div>
                 </div>

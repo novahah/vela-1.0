@@ -1,21 +1,36 @@
-const endpoint = "https://api.github.com/repos/novahah/vela-1.0/releases/latest";
-const stableTag = /^v?((?:0|[1-9]\d{0,8})\.(?:0|[1-9]\d{0,8})\.(?:0|[1-9]\d{0,8}))$/;
+const repository = "novahah/vela-1.0";
+const endpoint = `https://api.github.com/repos/${repository}/releases/latest`;
+const versionTag = /^v?(\d+\.\d+\.\d+)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
 let pending;
 let expiresAt = 0;
 
+function parseVersion(tag) {
+  if (typeof tag !== "string" || tag.length > 256) return null;
+  const match = versionTag.exec(tag);
+  if (!match) return null;
+  const core = match[1].split(".");
+  if (!core.every(n => /^(?:0|[1-9]\d{0,8})$/.test(n))) return null;
+  if (match[2]?.split(".").some(id => /^0\d+$/.test(id))) return null;
+  return { tag, core: core.map(Number), prerelease: !!match[2] };
+}
+
+function stableVersion(release) {
+  if (release?.draft !== false || release.prerelease !== false) return null;
+  const version = parseVersion(release.tag_name);
+  return version?.prerelease ? null : version;
+}
+
 export function releaseInfo(currentVersion, release) {
-  const tag = release?.tag_name;
-  const match = typeof tag === "string" && stableTag.exec(tag);
-  const currentTag = typeof currentVersion === "string" && stableTag.exec(currentVersion);
   const result = { currentVersion, latestVersion: null, hasUpdate: false };
-  if (!match || release.draft !== false || release.prerelease !== false || !currentTag) return result;
-  result.latestVersion = match[1];
-  const current = currentTag[1].split(".").map(Number);
-  const latest = match[1].split(".").map(Number);
-  const diff = latest.findIndex((n, i) => n !== current[i]);
-  if (diff !== -1 && latest[diff] > current[diff]) {
+  const latest = stableVersion(release);
+  const current = parseVersion(currentVersion);
+  if (!latest || !current) return result;
+  result.latestVersion = latest.tag.replace(/^v/, "");
+  // Build metadata never affects precedence; a stable release outranks its own RC.
+  const diff = latest.core.findIndex((n, i) => n !== current.core[i]);
+  if (diff === -1 ? current.prerelease : latest.core[diff] > current.core[diff]) {
     result.hasUpdate = true;
-    result.releaseUrl = `https://github.com/novahah/vela-1.0/releases/tag/${tag}`;
+    result.releaseUrl = `https://github.com/${repository}/releases/tag/${encodeURIComponent(latest.tag)}`;
   }
   return result;
 }
@@ -28,7 +43,8 @@ async function fetchRelease() {
     });
     if (!response.ok) return null;
     const { tag_name, draft, prerelease } = await response.json();
-    return { tag_name, draft, prerelease };
+    const release = { tag_name, draft, prerelease };
+    return stableVersion(release) ? Object.freeze(release) : null;
   } catch {
     return null; // Offline dashboards and chat must remain usable.
   }
@@ -37,9 +53,9 @@ async function fetchRelease() {
 // Coalesce dashboard tabs. Do not persist machine identifiers or contact a registry.
 export function latestRelease() {
   if (!pending || Date.now() >= expiresAt) {
-    expiresAt = Date.now() + 6 * 60 * 60 * 1000;
+    expiresAt = Infinity; // Share in-flight checks even if the system clock jumps.
     pending = fetchRelease().then(release => {
-      if (!release) expiresAt = Date.now() + 15 * 60 * 1000;
+      expiresAt = Date.now() + (release ? 6 * 60 : 15) * 60_000;
       return release;
     });
   }

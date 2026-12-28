@@ -1,4 +1,4 @@
-# Vela 1.0.9
+# Vela 1.1.0
 
 Vela là cổng AI cá nhân chạy trên máy của bạn. Quản lý kết nối, xem hạn mức và gán hướng dẫn Markdown riêng cho từng mô hình trong một giao diện tiếng Việt.
 
@@ -10,6 +10,12 @@ Cài [Node.js](https://nodejs.org/) từ 22.24.0 trở lên. Giải nén toàn b
 - **Linux:** mở thư mục vừa giải nén trong terminal, chạy `./vela`.
 
 Bảng điều khiển mặc định: <http://127.0.0.1:20128/dashboard/providers>. Nếu đang chạy bản khác, hãy đặt thư mục dữ liệu và cổng riêng. Ví dụ Linux: `DATA_DIR="$HOME/.vela-review" ./vela --port 20138`. Ví dụ PowerShell: `$env:DATA_DIR="$env:LOCALAPPDATA\VelaReview"; .\vela.cmd --port 20138`. Không dùng chung thư mục dữ liệu giữa hai tiến trình. Sao lưu dữ liệu trước khi nâng cấp. Dùng `--no-browser` để chạy ở cửa sổ hiện tại và Ctrl+C để dừng.
+
+## Kiểm tra kết nối AI
+
+1. Tìm theo tên dịch vụ, tiền tố hoặc trạng thái, có thể gõ không dấu. Chọn **Có kết nối lỗi**, **Có kết nối chưa kiểm tra** hoặc **Kết quả hỗn hợp** để tìm dịch vụ cần xem. Một dịch vụ có thể thuộc nhiều bộ lọc.
+2. Xem số kết nối đang bật và kết quả đã lưu trong danh sách. Đây không phải phép thử trực tiếp. Kết quả API không xác nhận phiên đăng nhập Web hay trạng thái OpenCode Infinite.
+3. Mở dịch vụ, chọn **Kiểm tra lần lượt** để xem tiến độ. **Dừng kiểm tra** ngăn các lượt tiếp theo. Yêu cầu đã gửi vẫn có thể hoàn tất và tính vào hạn mức.
 
 ## Ruler và kết nối
 
