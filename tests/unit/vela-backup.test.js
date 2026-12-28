@@ -159,3 +159,13 @@ describe("Vela configuration backups", () => {
     expect(await db.exportDb()).toEqual(before);
   });
 });
+
+it("restores Ruler from a backup, rejects an invalid replacement and accepts old backups", async () => {
+  const ruler = { enabled: true, text: "Keep the test Markdown.\n" };
+  await db.importDb({ ...empty, settings: { ruler } });
+  expect((await db.exportDb()).settings.ruler).toEqual(ruler);
+  await expect(db.importDb({ ...empty, settings: { ruler: { enabled: true, text: "" } } })).rejects.toThrow();
+  expect((await db.getSettings()).ruler).toEqual(ruler);
+  await db.importDb({ ...empty, settings: {} });
+  expect((await db.getSettings()).ruler).toEqual({ enabled: false, text: "" });
+});

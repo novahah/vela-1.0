@@ -74,3 +74,44 @@ describe("OpenCode Infinite status and disabled controls", () => {
     expect(await (await GET()).json()).toMatchObject({ healthy: true, circuit: { open: true, streak: 6 } });
   });
 });
+
+describe("OpenCode Infinite readiness and rate limits", () => {
+  let dir;
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "vela-cooldown-"));
+    vi.stubEnv("INFINITE_STATE_DIR", dir);
+    vi.stubEnv("OPENCODE_INFINITE_CIRCUIT_FILE", path.join(dir, "circuit.json"));
+    vi.stubEnv("OPENCODE_INFINITE", "1");
+    vi.stubEnv("OPENCODE_INFINITE_GATE", "");
+    fs.writeFileSync(path.join(dir, "control.token"), "b".repeat(64));
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ mode: "DIRECT", ok: true })));
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-01-01T01:00:00Z"));
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    resetOpencodeInfiniteHealthCache();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  it.each(["12", "Thu, 01 Jan 2026 01:00:12 GMT"])("persists Retry-After %s, blocks mutations and expires automatically", async header => {
+    const { recordOpencodeInfiniteLimit, recordOpencodeInfiniteSuccess } = await import("open-sse/services/opencodeInfinite.js");
+    const now = Date.now();
+    recordOpencodeInfiniteLimit(now, header);
+    resetOpencodeInfiniteCircuitCache();
+    recordOpencodeInfiniteSuccess();
+    const data = await (await GET()).json();
+    expect(data).toMatchObject({ healthy: true, ready: false, circuit: { open: true, cooldownRemainingMs: 12000 } });
+    const reset = await POST(new Request("http://localhost/", { method: "POST", body: JSON.stringify({ action: "reset-circuit" }) }));
+    expect(reset.status).toBe(429);
+    expect(reset.headers.get("retry-after")).toBe("12");
+    expect(fetch).toHaveBeenCalledTimes(1);
+    vi.setSystemTime(now + 12000);
+    expect(await (await GET()).json()).toMatchObject({ ready: true, circuit: { open: false, streak: 0 } });
+  });
+  it.each([{ ready: false }, { healthy: false }, { recovering: true }, { rotating: true }])("does not treat %j as ready or cache failure after recovery", async state => {
+    fetch.mockResolvedValueOnce(Response.json({ mode: "DIRECT", ...state }));
+    expect(await opencodeInfiniteHealthy()).toBe(false);
+    expect(await opencodeInfiniteHealthy()).toBe(true);
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+});

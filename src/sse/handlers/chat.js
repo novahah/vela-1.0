@@ -11,6 +11,7 @@ import { handleAntigravityQuotaError, clearAntigravityStrikes } from "../service
 import { getSettings } from "@/lib/localDb";
 import { getCombos } from "@/lib/db/index.js";
 import { getModelInfo, getComboModels } from "../services/model.js";
+import { parseRuler } from "@/lib/ruler.js";
 import { chatPromptOptions, requestedProfile } from "../services/agentProfiles.js";
 import { withThinkingBadge } from "../services/thinkingBadge.js";
 import { chatAutoSkills } from "../services/autoSkills.js";
@@ -111,6 +112,9 @@ export async function handleChat(request, clientRawRequest = null) {
     }
   }
 
+  if (settings.ruler !== undefined && !parseRuler(settings.ruler).config) {
+    return errorResponse(500, "Invalid Vela Ruler configuration. Check Dashboard > Ruler.");
+  }
   if (!originalModel) {
     log.warn("CHAT", "Missing model");
     return errorResponse(HTTP_STATUS.BAD_REQUEST, "Missing model");
@@ -323,7 +327,8 @@ async function handleSingleModelChat(body, modelStr, context, requestedModel = n
       prefix: modelInfo.prefix || refreshedCredentials.providerSpecificData?.prefix,
     });
     const providerThinking = (chatSettings.providerThinking || {})[provider] || null;
-    const isolateHistory = context.settings.agentProfiles?.enabled || context.skillPrompts.length > 0;
+    const rulerPrompt = context.settings.ruler?.enabled ? context.settings.ruler.text : "";
+    const isolateHistory = !!rulerPrompt || context.settings.agentProfiles?.enabled || context.skillPrompts.length > 0;
     const result = await handleChatCore({
       body: { ...(isolateHistory ? structuredClone(body) : body), model: `${provider}/${model}` },
       modelInfo: { provider, model },
@@ -347,6 +352,7 @@ async function handleSingleModelChat(body, modelStr, context, requestedModel = n
       headroomTimeoutMs: chatSettings.headroomTimeoutMs,
       // Skills supplement the chosen rules; they do not select a profile.
       ...prompts,
+      rulerPrompt,
       skillPrompts: context.skillPrompts,
       pxpipeEnabled: !!chatSettings.pxpipeEnabled,
       pxpipeMinChars: chatSettings.pxpipeMinChars,

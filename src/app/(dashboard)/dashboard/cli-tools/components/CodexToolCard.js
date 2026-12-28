@@ -1,5 +1,6 @@
 "use client";
 
+import { versionedCliBaseUrl } from "open-sse/utils/compatibleEndpoint.js";
 import { useState } from "react";
 import { useExpandedResource, useModelAliases, useToolField, useToolStatus } from "./useToolCard";
 import { Card, Button, ModelSelectModal, ManualConfigModal } from "@/shared/components";
@@ -128,13 +129,8 @@ export default function CodexToolCard({ tool, isExpanded, onToggle, baseUrl, api
 
   const configStatus = getConfigStatus();
 
-  const getEffectiveBaseUrl = () => {
-    const url = (customBaseUrl || `${baseUrl}/v1`).replace(/\/+$/, "");
-    // Ensure URL ends with /v1
-    return url.endsWith("/v1") ? url : `${url}/v1`;
-  };
-
-  const getDisplayUrl = () => customBaseUrl || `${baseUrl}/v1`;
+  const getEffectiveBaseUrl = () => versionedCliBaseUrl(customBaseUrl || baseUrl);
+  const getDisplayUrl = getEffectiveBaseUrl;
 
   const handleApplySettings = async () => {
     setApplying(true);

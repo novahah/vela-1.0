@@ -10,26 +10,25 @@ import {
   opencodeInfiniteCircuitStatus,
   opencodeInfiniteResetCircuit,
   resetOpencodeInfiniteHealthCache,
-  resetOpencodeInfiniteCircuitCache,
 } from "open-sse/services/opencodeInfinite.js";
 
 export const dynamic = "force-dynamic";
 
 async function snapshot() {
   resetOpencodeInfiniteHealthCache();
-  // The dashboard and the request handler can run in separate workers.
-  resetOpencodeInfiniteCircuitCache();
   const enabled = opencodeInfiniteEnabled();
   const gateUrl = opencodeInfiniteGateUrl();
   const controlUrl = opencodeInfiniteControlUrl();
   const status = await opencodeInfiniteStatus();
+  const circuit = opencodeInfiniteCircuitStatus();
   const healthy = enabled && !!gateUrl && status.ok === true;
   return {
     enabled,
     healthy,
     gateUrl,
     controlUrl,
-    circuit: opencodeInfiniteCircuitStatus(),
+    circuit,
+    ready: healthy && !circuit.open,
     status: healthy
       ? {
           ok: true,
@@ -49,7 +48,7 @@ async function snapshot() {
 
 export async function GET() {
   try {
-    return NextResponse.json(await snapshot());
+    return NextResponse.json(await snapshot(), { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     return NextResponse.json(
       { ok: false, error: error?.message || "Failed to read OpenCode Infinite status" },
@@ -63,6 +62,11 @@ export async function POST(request) {
     if (!opencodeInfiniteEnabled()) {
       return NextResponse.json({ ok: false, error: "OpenCode Infinite disabled" }, { status: 409 });
     }
+    const current = opencodeInfiniteCircuitStatus();
+    if (current.open) {
+      return NextResponse.json({ ok: false, error: "OpenCode Infinite đang chờ hết hạn mức.", circuit: current },
+        { status: 429, headers: { "Retry-After": String(Math.ceil(current.cooldownRemainingMs / 1000)) } });
+    }
     const body = await request.json().catch(() => ({}));
     const action = String(body?.action || "").trim();
 
@@ -73,7 +77,6 @@ export async function POST(request) {
 
     if (action === "rotate") {
       const result = await opencodeInfiniteRotate("dashboard", request.signal);
-      if (result?.ok !== false) opencodeInfiniteResetCircuit();
       return NextResponse.json({
         ok: result?.ok !== false,
         action,

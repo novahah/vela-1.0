@@ -54,6 +54,7 @@ function CompatibleNodeForm({ node, onSave, onClose, isAnthropic }) {
         body: JSON.stringify({
           baseUrl: formData.baseUrl,
           apiKey: checkKey,
+          apiType: formData.apiType,
           type: isAnthropic ? "anthropic-compatible" : "openai-compatible",
           modelId: checkModelId.trim() || undefined
         }),

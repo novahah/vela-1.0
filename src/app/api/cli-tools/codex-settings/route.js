@@ -1,3 +1,4 @@
+import { versionedCliBaseUrl } from "open-sse/utils/compatibleEndpoint.js";
 import { NextResponse } from "next/server";
 import { exec } from "child_process";
 import { promisify } from "util";
@@ -125,14 +126,16 @@ export async function POST(request) {
     try {
       const existingConfig = await fs.readFile(configPath, "utf-8");
       parsed = parsedToWritable(parseTOML(existingConfig));
-    } catch { /* No existing config */ }
+    } catch (error) {
+      if (error.code !== "ENOENT") return NextResponse.json({ error: "Không thể đọc cấu hình hiện tại. Không ghi đè tệp." }, { status: 400 });
+    }
 
     // Select Vela without replacing any other configured provider.
     parsed.model = model;
     parsed.model_provider = "vela";
 
     // Ensure /v1 suffix is added only once
-    const normalizedBaseUrl = baseUrl.endsWith("/v1") ? baseUrl : `${baseUrl}/v1`;
+    const normalizedBaseUrl = versionedCliBaseUrl(baseUrl);
     // Custom providers ignore auth.json - the key must travel as a static header
     setNestedSection(parsed, "model_providers.vela", {
       name: "Vela",

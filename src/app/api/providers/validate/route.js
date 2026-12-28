@@ -1,3 +1,4 @@
+import { probeProvider } from "@/lib/providerProbe.js";
 import { NextResponse } from "next/server";
 import { ACCEPT_ENCODING } from "open-sse/utils/zstdCompat.js";
 import { getProviderNodeById } from "@/models";
@@ -112,20 +113,13 @@ export async function POST(request) {
 
     // Validate with each provider
     try {
-      if (isOpenAICompatibleProvider(provider)) {
+      if (isOpenAICompatibleProvider(provider) || isAnthropicCompatibleProvider(provider)) {
         const node = await getProviderNodeById(provider);
-        if (!node) {
-          return NextResponse.json({ error: "OpenAI Compatible node not found" }, { status: 404 });
-        }
-        const modelsUrl = `${node.baseUrl?.replace(/\/$/, "")}/models`;
-        const res = await fetch(modelsUrl, {
-          headers: { "Authorization": `Bearer ${apiKey}` },
-        });
-        isValid = res.ok;
-        return NextResponse.json({
-          valid: isValid,
-          error: isValid ? null : "Invalid API key",
-        });
+        if (!node) return NextResponse.json({ error: "Provider not found" }, { status: 404 });
+        return NextResponse.json(await probeProvider({ baseUrl: node.baseUrl, type: node.type, apiType: node.apiType, apiKey, modelId: node.defaultModel }));
+      }
+      if (provider === "opencode") {
+        return NextResponse.json(await probeProvider({ provider, apiKey }));
       }
 
       // Custom Embedding nodes: probe /models (most embedding APIs are OpenAI-compatible)
@@ -153,43 +147,6 @@ export async function POST(request) {
         });
         // 401/403 = bad key; anything else (including 400 "model not found") means key works
         isValid = embedRes.status !== 401 && embedRes.status !== 403;
-        return NextResponse.json({
-          valid: isValid,
-          error: isValid ? null : "Invalid API key",
-        });
-      }
-
-      if (isAnthropicCompatibleProvider(provider)) {
-        const node = await getProviderNodeById(provider);
-        if (!node) {
-          return NextResponse.json({ error: "Anthropic Compatible node not found" }, { status: 404 });
-        }
-
-        let normalizedBase = node.baseUrl?.trim().replace(/\/$/, "") || "";
-        if (normalizedBase.endsWith("/messages")) {
-          normalizedBase = normalizedBase.slice(0, -9); // remove /messages
-        }
-
-        const messagesUrl = `${normalizedBase}/v1/messages`;
-        const model = node.defaultModel || "claude-3-haiku-20240307";
-
-        const res = await fetch(messagesUrl, {
-          method: "POST",
-          headers: {
-            "x-api-key": apiKey,
-            "anthropic-version": "2023-06-01",
-            "content-type": "application/json",
-            "Authorization": `Bearer ${apiKey}`,
-          },
-          body: JSON.stringify({
-            model,
-            max_tokens: 1,
-            messages: [{ role: "user", content: "test" }],
-          }),
-        });
-
-        // 400/529 still confirms key accepted; only 401/403 = bad key
-        isValid = res.status !== 401 && res.status !== 403;
         return NextResponse.json({
           valid: isValid,
           error: isValid ? null : "Invalid API key",

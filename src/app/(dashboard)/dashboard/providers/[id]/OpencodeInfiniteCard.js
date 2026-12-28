@@ -1,7 +1,7 @@
 // src/app/(dashboard)/dashboard/providers/[id]/OpencodeInfiniteCard.js — live sidecar status & rotation controls.
 "use client";
 
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import useProviderResource from "../useProviderResource";
 import { Card, Badge, Button } from "@/shared/components";
 
@@ -17,7 +17,7 @@ export default function OpencodeInfiniteCard() {
       if (!res.ok) return { healthy: false, status: { ok: false, message: data?.error || `HTTP ${res.status}` } };
       return data;
     } catch {
-      return { healthy: false, status: { ok: false, message: "Request failed" } };
+      return { healthy: false, status: { ok: false, message: "Không đọc được trạng thái OpenCode Infinite." } };
     }
   }, []);
 
@@ -34,6 +34,7 @@ export default function OpencodeInfiniteCard() {
       });
       const data = await res.json();
       if (data?.status) publish(data);
+      else if (res.status === 429 || res.status === 409) await refresh();
       const ok = res.ok && data.ok !== false;
       const detail = data?.result?.ip
         ? `Exit IP: ${data.result.ip}`
@@ -44,12 +45,19 @@ export default function OpencodeInfiniteCard() {
     } finally {
       setBusy("");
     }
-  }, [publish]);
+  }, [publish, refresh]);
 
   const st = state?.status || {};
   const circuit = state?.circuit || {};
   const disabled = state?.enabled === false;
   const healthy = !disabled && Boolean(state?.healthy);
+  const waiting = !disabled && Boolean(circuit.open);
+  const locked = waiting || !healthy || refreshing || !!busy;
+  useEffect(() => {
+    if (!waiting || !circuit.cooldownRemainingMs) return;
+    const timer = setTimeout(refresh, Math.min(circuit.cooldownRemainingMs + 100, 2147483647));
+    return () => clearTimeout(timer);
+  }, [waiting, circuit.cooldownRemainingMs, refresh]);
   const activeMode = String(st.active || st.mode || "").toUpperCase();
 
   return (
@@ -60,43 +68,43 @@ export default function OpencodeInfiniteCard() {
             <span className="material-symbols-outlined text-[20px]">vpn_lock</span>
           </div>
           <div className="min-w-0">
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <p className="text-sm font-semibold">OpenCode Infinite</p>
               {loading || refreshing ? (
                 <Badge variant="default" size="sm">Đang kiểm tra</Badge>
               ) : disabled ? (
                 <Badge variant="neutral" size="sm">Đã tắt</Badge>
+              ) : waiting ? (
+                <Badge variant="warning" size="sm">Đang chờ</Badge>
               ) : healthy ? (
                 <Badge variant="success" size="sm">Đang chạy</Badge>
               ) : (
                 <Badge variant="error" size="sm">Mất kết nối</Badge>
               )}
-              {!disabled && circuit.open && (
-                <Badge variant="warning" size="sm">Cooldown</Badge>
-              )}
             </div>
-            <p className="text-xs text-text-muted truncate">
-              {loading ? "Đang đọc trạng thái…" : disabled ? "OpenCode Infinite đã tắt. OpenCode Free là dịch vụ riêng." : healthy
-                ? `${activeMode || "ACTIVE"} · ${st.ip || "no IP"} · ${state?.gateUrl || "http://127.0.0.1:18120"}`
-                : (st.message || "Sidecar not reachable on 127.0.0.1:18130")}
+            <p role="status" className="text-xs text-text-muted break-words">
+              {loading ? "Đang đọc trạng thái…" : disabled ? "OpenCode Infinite đã tắt. OpenCode Free là dịch vụ riêng." : waiting
+                ? `Tạm ngừng gửi yêu cầu đến ${new Date(circuit.cooldownUntil).toLocaleString("vi-VN")}.`
+                : healthy ? "Dịch vụ phụ trợ đã phản hồi. Kiểm tra từng mô hình trong thẻ Mô hình."
+                : (st.message || "Dịch vụ phụ trợ không phản hồi. Không tự chuyển sang gửi trực tiếp.")}
             </p>
           </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
           <Button size="sm" variant="secondary" icon="refresh" disabled={loading || refreshing || !!busy} onClick={refresh}>
-            Refresh
+            Kiểm tra lại
           </Button>
-          <Button size="sm" variant="primary" icon="autorenew" disabled={!healthy || !!busy} onClick={() => act("rotate")}>
+          <Button size="sm" variant="primary" icon="autorenew" disabled={locked} onClick={() => act("rotate")}>
             {busy === "rotate" ? "Rotating..." : "Rotate IP"}
           </Button>
-          <Button size="sm" variant={activeMode === "WARP" ? "primary" : "secondary"} disabled={!healthy || !!busy} onClick={() => act("mode", { mode: "WARP" })}>
+          <Button size="sm" variant={activeMode === "WARP" ? "primary" : "secondary"} disabled={locked} onClick={() => act("mode", { mode: "WARP" })}>
             {busy === "mode:WARP" ? "..." : "WARP"}
           </Button>
-          <Button size="sm" variant={activeMode === "TOR" ? "primary" : "secondary"} disabled={!healthy || !!busy} onClick={() => act("mode", { mode: "TOR" })}>
+          <Button size="sm" variant={activeMode === "TOR" ? "primary" : "secondary"} disabled={locked} onClick={() => act("mode", { mode: "TOR" })}>
             {busy === "mode:TOR" ? "..." : "TOR"}
           </Button>
-          <Button size="sm" variant="secondary" icon="restart_alt" disabled={disabled || loading || !!busy} onClick={() => act("reset-circuit")}>
+          <Button size="sm" variant="secondary" icon="restart_alt" disabled={locked} onClick={() => act("reset-circuit")}>
             Reset Circuit
           </Button>
         </div>

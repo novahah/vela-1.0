@@ -10,6 +10,7 @@ import useSettingsStore from "@/store/settingsStore";
 const sections = [
   ["Không gian làm việc", [
     ["providers", "Kết nối AI", "dns"], ["endpoint", "Địa chỉ và khóa API", "api"],
+    ["ruler", "Ruler", "description"],
     ["agent-profiles", "Hồ sơ trợ lý", "smart_toy"], ["skills", "Thư viện kỹ năng", "extension"],
   ]],
   ["Theo dõi", [["usage", "Lịch sử sử dụng", "bar_chart"], ["quota", "Hạn mức", "data_usage"], ["token-saver", "Tiết kiệm token", "savings"]]],

@@ -1,3 +1,4 @@
+import { parseRuler } from "@/lib/ruler.js";
 import { parseAgentProfiles } from "@/lib/agentProfiles.js";
 import { validateKeyAccessInput } from "@/shared/utils/keyAccess.js";
 import { validateKeyLimitInput } from "@/shared/utils/keyLimits.js";
@@ -17,6 +18,7 @@ export function customModelKey(model) {
 // missing section as permission to replace that collection with an empty one.
 export function prepareConfigBackup(payload) {
   check(record(payload) && record(payload.settings), "settings");
+  if (Object.hasOwn(payload.settings, "ruler")) check(parseRuler(payload.settings.ruler).config, "ruler");
   if (Object.hasOwn(payload.settings, "agentProfiles")) {
     check(parseAgentProfiles(payload.settings.agentProfiles).config, "agentProfiles");
   }

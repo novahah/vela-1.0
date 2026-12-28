@@ -91,6 +91,7 @@ function AddCompatibleModal({ variant, isOpen, onClose, onCreated }) {
         body: JSON.stringify({
           baseUrl: formData.baseUrl,
           apiKey: checkKey,
+          apiType: formData.apiType,
           type: config.type,
           modelId: checkModelId.trim() || undefined,
         }),

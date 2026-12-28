@@ -1,4 +1,6 @@
 // src/app/api/v1/models/route.js — JavaScript / Next.js: Vela model discovery.
+import { compatibleEndpoint } from "open-sse/utils/compatibleEndpoint.js";
+import { catalogRows } from "@/lib/providerProbe.js";
 import { isVelaModel, isVelaProvider } from "@/shared/constants/velaCatalog";
 import { PROVIDER_MODELS, PROVIDER_ID_TO_ALIAS, getModelKind } from "@/shared/constants/models";
 import {
@@ -265,11 +267,6 @@ const LIVE_MODEL_RESOLVERS = {
   },
 };
 
-const parseOpenAIStyleModels = (data) => {
-  if (Array.isArray(data)) return data;
-  return data?.data || data?.models || data?.results || [];
-};
-
 // Header sent by fetchCompatibleModelIds to detect cross-instance /models fetches
 // and break recursive loops between Vela instances connected to each other.
 const INTERNAL_MODELS_FETCH_HEADER = "x-9r-internal-models-fetch";
@@ -340,7 +337,8 @@ async function fetchCompatibleModelIds(connection) {
 
   if (!baseUrl) return [];
 
-  let url = `${baseUrl}/models`;
+  let url;
+  try { url = compatibleEndpoint(baseUrl, "models"); } catch { return []; }
   const headers = {
     "Content-Type": "application/json",
   };
@@ -348,11 +346,6 @@ async function fetchCompatibleModelIds(connection) {
   if (isOpenAICompatibleProvider(connection.provider)) {
     headers.Authorization = `Bearer ${connection.apiKey}`;
   } else if (isAnthropicCompatibleProvider(connection.provider)) {
-    if (url.endsWith("/messages/models")) {
-      url = url.slice(0, -9);
-    } else if (url.endsWith("/messages")) {
-      url = `${url.slice(0, -9)}/models`;
-    }
     headers["x-api-key"] = connection.apiKey;
     headers["anthropic-version"] = "2023-06-01";
     headers.Authorization = `Bearer ${connection.apiKey}`;
@@ -374,7 +367,7 @@ async function fetchCompatibleModelIds(connection) {
     if (!response.ok) return [];
 
     const data = await response.json();
-    const rawModels = parseOpenAIStyleModels(data);
+    const rawModels = catalogRows(data) || [];
 
     return Array.from(
       new Set(

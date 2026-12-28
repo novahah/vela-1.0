@@ -18,9 +18,10 @@ export async function POST(request, { params }) {
       return NextResponse.json({ error: "Connection not found" }, { status: 404 });
     }
 
+    if (connection.isActive === false) return NextResponse.json({ error: "Connection disabled" }, { status: 400 });
     const providerId = connection.provider;
     const isCompatible = isOpenAICompatibleProvider(providerId) || isAnthropicCompatibleProvider(providerId);
-    const alias = PROVIDER_ID_TO_ALIAS[providerId] || providerId;
+    const alias = (isCompatible && connection.providerSpecificData?.prefix?.trim()) || PROVIDER_ID_TO_ALIAS[providerId] || providerId;
 
     let models = getProviderModels(alias);
 

@@ -619,3 +619,66 @@ describe("Thinking badge transport", () => {
     }
   });
 });
+
+describe("Ruler is enforced independently of profiles and token savers", () => {
+  const text = "# Rules\n\n  - Private fixture RULER-1039";
+  beforeEach(() => {
+    fx.settings.ruler = { enabled: true, text };
+    fx.settings.agentProfiles.enabled = false;
+  });
+  it("attaches a real system instruction even when a user quotes the rule, and never stores it in diagnostics", async () => {
+    const messages = [{ role: "user", content: text }];
+    await send("openai/demo", { messages, tools }, "chat/completions", { "x-9router-token-saver": "off" });
+    expect(attempt(0).messages).toEqual([{ role: "system", content: text }, ...messages]);
+    expect(attempt(0).tools[0].function.name).toBe("read");
+    expect(JSON.stringify([fx.detail.mock.calls, fx.log.mock.calls])).not.toContain("RULER-1039");
+  });
+  it("takes effect on the next request and disabling does not erase the draft", async () => {
+    await send("openai/demo");
+    fx.settings.ruler.text = "changed";
+    await send("openai/demo");
+    fx.settings.ruler.enabled = false;
+    await send("openai/demo");
+    expect(attempt(0).messages[0].content).toBe(base.content + "\n\n" + text);
+    expect(attempt(1).messages[0].content).toBe(base.content + "\n\nchanged");
+    expect(attempt(2).messages).toEqual([base, prompt]);
+  });
+  it("adds exactly one block per combo attempt, together with its model profile", async () => {
+    fx.settings.agentProfiles.enabled = true;
+    fx.execute.mockImplementationOnce(failure);
+    await send("team");
+    expect(fx.execute).toHaveBeenCalledTimes(2);
+    for (const i of [0, 1]) {
+      expect(attempt(i).messages[0].content).toBe(`client rules\n\nact:${i ? "alternate" : "model"}\n\n${text}`);
+    }
+    await send("openai/next", { messages: attempt(1).messages });
+    expect(attempt(2).messages).toEqual(attempt(1).messages);
+  });
+  it("handles Codex Responses, Claude, wrapped Gemini, and streaming OpenAI", async () => {
+    fx.execute.mockImplementationOnce(failure).mockImplementationOnce(failure).mockImplementationOnce(failure);
+    await send("codex/demo", { input: "original" }, "responses", { "user-agent": "codex-cli" });
+    expect(attempt(0)).toMatchObject({ input: "original", instructions: text });
+    await send("anthropic/demo", { system: "client", messages: [prompt] }, "messages");
+    expect(JSON.stringify(attempt(1).system)).toContain("RULER-1039");
+    expect(attempt(1).messages.map(m => m.role)).toEqual(["user"]);
+    await send("ag/demo", { userAgent: "antigravity", request: { contents: [{ role: "user", parts: [{ text: "hello" }] }] } });
+    expect(attempt(2).request.systemInstruction.parts).toContainEqual({ text });
+    const stream = await send("openai/demo", { stream: true, messages: [prompt] });
+    expect(await stream.text()).toContain("ok");
+    expect(attempt(3).messages[0].content).toBe(text);
+    expect(JSON.stringify([fx.detail.mock.calls, fx.log.mock.calls, fx.account.mock.calls])).not.toContain("RULER-1039");
+  });
+  it("does not send an invalid configuration or an unsupported instruction shape", async () => {
+    fx.settings.ruler.text = "  ";
+    expect((await send("openai/demo")).status).toBe(500);
+    expect(fx.execute).not.toHaveBeenCalled();
+    const { attachRuler } = await import("open-sse/rtk/ruler.js");
+    expect(attachRuler({ input: 42 }, "unknown", text)).toBe(false);
+    expect(attachRuler({ messages: Object.freeze([{ role: "user", content: text }]) }, "openai", text)).toBe(false);
+  });
+  it("does not log rule text echoed by the upstream service", async () => {
+    fx.execute.mockImplementationOnce(() => { throw new Error(text); });
+    const response = await send("openai/demo");
+    expect(JSON.stringify([await response.text(), fx.detail.mock.calls, fx.log.mock.calls, fx.account.mock.calls])).not.toContain("RULER-1039");
+  });
+});

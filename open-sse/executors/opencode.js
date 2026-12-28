@@ -12,6 +12,7 @@ import {
   opencodeInfiniteEnabled,
   opencodeInfiniteGateUrl,
   opencodeInfiniteHealthy,
+  opencodeInfiniteCircuitStatus,
   isOpencodeInfiniteLimitText,
   recordOpencodeInfiniteLimit,
   recordOpencodeInfiniteSuccess,
@@ -471,12 +472,25 @@ export class OpenCodeExecutor extends BaseExecutor {
     const infiniteGate = !hasExplicitProxy && opencodeInfiniteEnabled()
       ? opencodeInfiniteGateUrl()
       : "";
-    const useInfinite = !!(infiniteGate && await opencodeInfiniteHealthy());
+    const useInfinite = !!infiniteGate;
+    const blocked = (status, message, seconds) => ({
+      response: Response.json({ error: { message } }, {
+        status, headers: seconds ? { "Retry-After": String(seconds) } : {},
+      }),
+    });
+    const cooldown = () => {
+      if (!useInfinite) return null;
+      const circuit = opencodeInfiniteCircuitStatus();
+      return circuit.open ? blocked(429, "OpenCode Infinite: cooldown active", Math.ceil(circuit.cooldownRemainingMs / 1000)) : null;
+    };
     if (useInfinite) {
-      args.log?.info?.("PROXY", `OPENCODE | gate=${infiniteGate} (infinite-sidecar)`);
+      const wait = cooldown();
+      if (wait) return wait;
+      if (!await opencodeInfiniteHealthy()) return blocked(503, "OpenCode Infinite: sidecar unavailable; request not sent directly");
+      args.log?.info?.("PROXY", "OPENCODE | OpenCode Infinite");
     }
     const effectiveProxyOptions = useInfinite
-      ? { ...(args.proxyOptions || {}), enabled: true, url: infiniteGate, strictProxy: false }
+      ? { ...(args.proxyOptions || {}), enabled: true, url: infiniteGate, strictProxy: true }
       : args.proxyOptions;
 
     const directFetch = (url, options, proxyUrl) => opencodeTlsFetch(url, {
@@ -489,13 +503,15 @@ export class OpenCodeExecutor extends BaseExecutor {
     const run = () => super.execute({ ...args, credentials, proxyOptions: effectiveProxyOptions, directFetch });
 
     for (let attempt = 1; ; attempt++) {
+      const wait = cooldown();
+      if (wait) return wait;
       const result = await run();
       if (result?.response?.ok && useInfinite) {
         recordOpencodeInfiniteSuccess();
       }
       const rejection = await classifyRejection(result?.response);
       if (rejection === "limit") {
-        if (useInfinite) recordOpencodeInfiniteLimit();
+        if (useInfinite) recordOpencodeInfiniteLimit(Date.now(), result.response.headers.get("retry-after"));
         return result;
       }
       // A disconnected client should not keep the retry loop (and the free lane)

@@ -54,7 +54,7 @@ export default function ProvidersPage() {
   const selected = groups.find(([id]) => id === group);
   const search = normalizeSearch(query);
   const filtered = cards.filter(selected[2]).filter(c => c.search.includes(search));
-  const sites = group === "all" ? webApps.filter(w => normalizeSearch(`${w.name} web`).includes(search)) : [];
+  const sites = group === "all" ? webApps.filter(w => normalizeSearch(`${w.name} web ${w.name === "Claude" ? "Claude Code" : ""}`).includes(search)) : [];
   async function checkConnections(items) {
     if (busy) return;
     const targets = items.filter(c => c.stats.total && !c.stats.allDisabled);
@@ -121,6 +121,7 @@ export default function ProvidersPage() {
               <Logo id={info.iconId || info.id} name={info.name}/>
               <div><h3 data-i18n-skip="true">{info.name}</h3>
                 <span className={`v-status ${state}`}>{stats.total ? `${stats.total} kết nối` : label}{state === "error" ? ` · ${label}` : ""}</span>
+                {info.id === "opencode" && <small className="block mt-1">OpenCode Infinite · Trạng thái</small>}
               </div>
             </Link>
             {stats.total > 0 && <Toggle title={`Bật hoặc tắt ${info.name}`} size="sm" checked={!stats.allDisabled} disabled={!!busy} onChange={active => update(card, active)} />}
@@ -137,9 +138,11 @@ export default function ProvidersPage() {
     {sites.length > 0 && <section className="v-web" aria-labelledby="web-apps"><h2 id="web-apps">Trò chuyện trên web</h2>
       <p>Mở trang chính thức trong thẻ mới. Tài khoản web không cấp quyền API.</p>
       <div>{sites.map(w => {
-        const linked = w.prefix && cards.find(c => c.info.custom && c.info.alias === w.prefix);
+        const linked = w.prefix && cards.find(c => c.info.custom && c.info.alias?.trim().toLowerCase() === w.prefix);
         return <article key={w.name}><a href={w.url} target="_blank" rel="noopener noreferrer"><Logo id={w.icon} name={w.name}/>{w.name}<span aria-hidden="true">↗</span></a>
-          {linked && <Link href={`/dashboard/providers/${encodeURIComponent(linked.info.id)}`}>Quản lý API đã cấu hình</Link>}</article>;
+          {linked && <Link href={`/dashboard/providers/${encodeURIComponent(linked.info.id)}?panel=models`}>Mô hình · {linked.label}</Link>}
+          {w.name === "Claude" && <Link href="/dashboard/cli-tools">Cấu hình Claude Code</Link>}
+          {!linked && ["ChatGPT", "Claude"].includes(w.name) && <button className="text-sm text-brand-600" type="button" onClick={() => setModal(w.name === "Claude" ? "anthropic" : "openai")}>Thêm API</button>}</article>;
       })}</div></section>}
     {!filtered.length && !sites.length && <div className="v-empty" role="status">Không có kết nối phù hợp. <button type="button" onClick={() => {setGroup("all");setQuery("");}}>Xem tất cả</button></div>}
     {["anthropic", "openai"].includes(modal) && <AddCompatibleModal key={modal} variant={modal} isOpen onClose={() => setModal("")} onCreated={created} />}

@@ -1,5 +1,6 @@
 "use client";
 
+import { versionedCliBaseUrl } from "open-sse/utils/compatibleEndpoint.js";
 import { useState } from "react";
 import { useApiKey, useModelAliases, useToolField, useToolStatus } from "./useToolCard";
 import { Card, Button, ModelSelectModal, ManualConfigModal } from "@/shared/components";
@@ -62,12 +63,8 @@ export default function OpenCodeToolCard({ tool, isExpanded, onToggle, baseUrl, 
 
   const configStatus = getConfigStatus();
 
-  const getEffectiveBaseUrl = () => {
-    const url = customBaseUrl || baseUrl;
-    return url.endsWith("/v1") ? url : `${url}/v1`;
-  };
-
-  const getDisplayUrl = () => customBaseUrl || `${baseUrl}/v1`;
+  const getEffectiveBaseUrl = () => versionedCliBaseUrl(customBaseUrl || baseUrl);
+  const getDisplayUrl = getEffectiveBaseUrl;
 
   const handleApply = async () => {
     setApplying(true);

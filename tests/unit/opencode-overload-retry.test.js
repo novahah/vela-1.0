@@ -293,3 +293,20 @@ describe("OpenCodeExecutor session stability", () => {
     expect(forgetOpencodeSession(undefined)).toBe(false);
   });
 });
+
+describe("Infinite refuses silent fallback", () => {
+  beforeEach(() => baseExecuteMock.mockReset());
+  afterEach(() => vi.restoreAllMocks());
+  it.each([[true, 429], [false, 503]])("never calls the upstream while blocked (cooldown=%s)", async (open, status) => {
+    const service = await import("../../open-sse/services/opencodeInfinite.js");
+    vi.spyOn(service, "opencodeInfiniteEnabled").mockReturnValue(true);
+    vi.spyOn(service, "opencodeInfiniteGateUrl").mockReturnValue("http://localhost:12345");
+    vi.spyOn(service, "opencodeInfiniteCircuitStatus").mockReturnValue({ open, cooldownRemainingMs: open ? 7500 : 0 });
+    const health = vi.spyOn(service, "opencodeInfiniteHealthy").mockResolvedValue(false);
+    const result = await new OpenCodeExecutor().execute({ model: "fixture", body: { messages: [] }, credentials: {} });
+    expect(result.response.status).toBe(status);
+    expect(result.response.headers.get("retry-after")).toBe(open ? "8" : null);
+    expect(health).toHaveBeenCalledTimes(open ? 0 : 1);
+    expect(baseExecuteMock).not.toHaveBeenCalled();
+  });
+});

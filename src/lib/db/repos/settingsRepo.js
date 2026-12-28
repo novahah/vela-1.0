@@ -1,3 +1,4 @@
+import { emptyRuler } from "@/lib/ruler.js";
 import { getAdapter } from "../driver.js";
 import { parseJson, stringifyJson } from "../helpers/jsonCol.js";
 import { emptyAgentProfiles, parseAgentProfiles } from "../../agentProfiles.js";
@@ -108,6 +109,7 @@ export function mergeWithDefaults(raw) {
     }
   }
   // Old databases need no migration. A malformed import must never affect chat.
+  if (merged.ruler === undefined) merged.ruler = emptyRuler();
   merged.agentProfiles = parseAgentProfiles(merged.agentProfiles).config ?? emptyAgentProfiles();
   const config = merged.customPromptConfig;
   if (!Array.isArray(config?.presets)) {

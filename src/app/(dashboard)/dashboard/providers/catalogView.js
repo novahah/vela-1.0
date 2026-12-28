@@ -29,7 +29,7 @@ export function buildCards(registry, nodes, connections) {
     const state = allDisabled ? "off" : failed.length ? "error" : good.length ? "ok" : info.noAuth ? "open" : enabled.length ? "pending" : "new";
     const label = { off: "Đã tắt", error: `${failed.length} kết nối lỗi`, ok: `${good.length} kết nối tốt`, open: "Không cần khóa", pending: "Chưa kiểm tra", new: "Chưa kết nối" }[state];
     const stats = { total: accounts.length, allDisabled, hasActiveConnection: good.length > 0 };
-    return { info, stats, state, label, accounts, search: normalizeSearch(`${info.name} ${info.alias || ""} ${info.id} ${label}`) };
+    return { info, stats, state, label, accounts, search: normalizeSearch(`${info.name} ${info.alias || ""} ${info.id} ${info.id === "opencode" ? "OpenCode Infinite Open Code Inf oc inf" : ""} ${label}`) };
   });
   return sortProviderCards(cards).sort((a,b) => Number(b.stats.total > 0) - Number(a.stats.total > 0));
 }

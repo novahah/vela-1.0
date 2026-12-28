@@ -28,6 +28,7 @@ import { injectPonytail } from "../rtk/ponytail.js";
 import { ROLE } from "../translator/schema/roles.js";
 import { processMachineRules, removeReplayedProfiles } from "../utils/agentsMdRule.js";
 import { compactToolHistory } from "../rtk/toolHistory.js";
+import { attachRuler } from "../rtk/ruler.js";
 import { injectCustomPrompt } from "../rtk/customPrompt.js";
 import { applyReaAllow } from "../translator/concerns/systemPrompt.js";
 import { compressMessages, formatRtkLog } from "../rtk/index.js";
@@ -90,7 +91,7 @@ function safeAgentError(message, prompt) {
  * @param {object} options.credentials - Provider credentials
  * @param {string} options.sourceFormatOverride - Override detected source format (e.g. "openai-responses")
  */
-export async function handleChatCore({ body, modelInfo, credentials, accountChanged = false, log, onCredentialsRefreshed, onRequestSuccess, onUsage, onPhase, onDisconnect, clientRawRequest, connectionId, userAgent, apiKey, ccFilterNaming, rtkEnabled, headroomEnabled, headroomUrl, headroomCompressUserMessages, headroomTimeoutMs, cavemanEnabled, cavemanLevel, ponytailEnabled, ponytailLevel, historySaver, agentPrompt = "", replayedProfiles, skillPrompts = [], reaAllowEnabled, pxpipeEnabled, pxpipeMinChars, pxpipeTimeoutMs, pxpipeTransform, onPxpipeEvent, sourceFormatOverride, providerThinking, providerOverrides }) {
+export async function handleChatCore({ body, modelInfo, credentials, accountChanged = false, log, onCredentialsRefreshed, onRequestSuccess, onUsage, onPhase, onDisconnect, clientRawRequest, connectionId, userAgent, apiKey, ccFilterNaming, rtkEnabled, headroomEnabled, headroomUrl, headroomCompressUserMessages, headroomTimeoutMs, cavemanEnabled, cavemanLevel, ponytailEnabled, ponytailLevel, historySaver, rulerPrompt = "", agentPrompt = "", replayedProfiles, skillPrompts = [], reaAllowEnabled, pxpipeEnabled, pxpipeMinChars, pxpipeTimeoutMs, pxpipeTransform, onPxpipeEvent, sourceFormatOverride, providerThinking, providerOverrides }) {
   const { provider, model } = modelInfo;
   const requestStartTime = Date.now();
   // Stable per-session color so all lines of one CLI conversation share a tag
@@ -167,8 +168,8 @@ export async function handleChatCore({ body, modelInfo, credentials, accountChan
   const machineRules = processMachineRules(body, hasProfile);
   const allowExtras = !hasProfile && !machineRules;
   // Even a client-provided copy of a selected skill must keep diagnostics private.
-  const hasAgentPrompt = hasProfile || skillPrompts.length > 0;
-  const privatePrompt = [agentPrompt, ...skillPrompts].join("\n\n");
+  const hasAgentPrompt = !!rulerPrompt || hasProfile || skillPrompts.length > 0;
+  const privatePrompt = [rulerPrompt, agentPrompt, ...skillPrompts].join("\n\n");
 
   // Preserve source error flags and call IDs before a translator flattens them.
   if (tokenSaverEnabled) body = compactToolHistory(body, historySaver);
@@ -398,6 +399,14 @@ export async function handleChatCore({ body, modelInfo, credentials, accountChan
     if (pxpipeResult.body) translatedBody = pxpipeResult.body;
     if (pxpipeSummary?.applied) xf.push(`PXPIPE:${pxpipeSummary.imageCount}img`);
     try { onPxpipeEvent?.({ provider, model, ...pxpipeSummary }); } catch { /* stats must not break requests */ }
+  }
+
+  // Run last, after compression and before cache anchoring, on every attempt.
+  if (rulerPrompt) {
+    if (!attachRuler(translatedBody, finalFormat, rulerPrompt)) {
+      return createErrorResult(HTTP_STATUS.BAD_REQUEST, "Vela Ruler: unsupported instruction format; request not sent");
+    }
+    xf.push("RULES:RULER");
   }
 
   if (xf.length && log?.line) log.line(reqTag, "⚙", xf.join(" · "));

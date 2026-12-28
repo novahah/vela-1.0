@@ -1,3 +1,10 @@
+# Vela 1.0.5
+
+- Thêm trang Ruler cho quy tắc Markdown chung, độc lập với hồ sơ và kỹ năng. Lưu vào cấu hình và bản sao lưu. Kiểm tra trường chỉ dẫn trước khi gửi từng lượt chat.
+- Tìm OpenCode Infinite ngay ở trang Kết nối AI. Tôn trọng thời gian chờ và báo lỗi khi dịch vụ phụ trợ không sẵn sàng. Không tự đổi địa chỉ mạng hoặc phiên khi gặp giới hạn. Phân biệt sidecar đã tắt, không phản hồi và phản hồi lỗi.
+- Chuẩn hóa đường dẫn Claude Code, Messages, Chat Completions và Responses. Dùng đúng giao thức khi kiểm tra, nhận danh sách mô hình dạng chuỗi hoặc đối tượng, bỏ qua kết nối đã tắt khi chạy lần lượt.
+- Bao gồm các thay đổi 1.0.4 chưa phát hành trên GitHub.
+
 # Vela 1.0.4
 
 - Kiểm tra tệp sao lưu trước khi thay cấu hình. Hiển thị số kết nối, hồ sơ, khóa API và nhóm proxy để xác nhận. Từ chối tệp thiếu mục, sai cấu trúc hoặc trùng bản ghi thay vì ghi đè một phần.

@@ -1,5 +1,6 @@
 "use server";
 
+import { claudeCodeBaseUrl } from "open-sse/utils/compatibleEndpoint.js";
 import { NextResponse } from "next/server";
 import { exec } from "child_process";
 import { promisify } from "util";
@@ -177,12 +178,7 @@ export async function POST(request) {
       }
     }
 
-    // Normalize ANTHROPIC_BASE_URL to ensure /v1 suffix
-    if (env.ANTHROPIC_BASE_URL) {
-      env.ANTHROPIC_BASE_URL = env.ANTHROPIC_BASE_URL.endsWith("/v1")
-        ? env.ANTHROPIC_BASE_URL
-        : `${env.ANTHROPIC_BASE_URL}/v1`;
-    }
+    if (env.ANTHROPIC_BASE_URL) env.ANTHROPIC_BASE_URL = claudeCodeBaseUrl(env.ANTHROPIC_BASE_URL);
 
     // Keep an existing token (real key or earlier config); only add when absent — Reset clears it.
     if (currentSettings.env?.ANTHROPIC_AUTH_TOKEN) {

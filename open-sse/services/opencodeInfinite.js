@@ -12,7 +12,7 @@ const HEALTH_TTL_MS = 10000;
 const DEFAULT_LIMIT_STREAK = 6;
 const DEFAULT_COOLDOWN_MS = 10 * 60 * 1000;
 
-let _health = { ok: false, at: 0 };
+let _health = null;
 let _circuit = null;
 
 function env(name) {
@@ -37,27 +37,30 @@ function circuitFile() {
 }
 
 function loadCircuit() {
+  // The dashboard and the executor may have separate module instances.
+  // Only keep a local override if persisting the most recent change failed.
   if (_circuit) return _circuit;
   try {
     const raw = JSON.parse(fs.readFileSync(circuitFile(), "utf8"));
-    _circuit = {
+    return {
       streak: Number.isFinite(raw?.streak) ? Math.max(0, Math.floor(raw.streak)) : 0,
       cooldownUntil: Number.isFinite(raw?.cooldownUntil) ? raw.cooldownUntil : 0,
     };
   } catch {
-    _circuit = { streak: 0, cooldownUntil: 0 };
+    return { streak: 0, cooldownUntil: 0 };
   }
-  return _circuit;
 }
 
 function saveCircuit(state) {
-  _circuit = state;
   try {
     const file = circuitFile();
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, JSON.stringify(state));
+    const tmp = file + "." + process.pid + ".tmp";
+    fs.writeFileSync(tmp, JSON.stringify(state), { mode: 0o600 });
+    fs.renameSync(tmp, file);
+    _circuit = null;
   } catch {
-    // Non-fatal: keep in-memory state.
+    _circuit = state;
   }
 }
 
@@ -68,19 +71,31 @@ function currentCircuit(now) {
     : state;
 }
 
-export function recordOpencodeInfiniteLimit(now = Date.now()) {
+function retryDeadline(value, now) {
+  const raw = String(value ?? "").trim();
+  if (!raw) return 0;
+  const time = /^\d+$/.test(raw) ? now + Number(raw) * 1000 : Date.parse(raw);
+  return Number.isSafeInteger(time) && time > now && time <= 8640000000000000 ? time : 0;
+}
+
+export function recordOpencodeInfiniteLimit(now = Date.now(), retryAfter = null) {
   const state = currentCircuit(now);
-  if (state.cooldownUntil > now) return { ...state, tripped: true };
+  const until = retryDeadline(retryAfter, now);
+  if (state.cooldownUntil > now) {
+    if (until > state.cooldownUntil) saveCircuit({ ...state, cooldownUntil: until });
+    return { ...state, cooldownUntil: Math.max(until, state.cooldownUntil), tripped: true };
+  }
   const streak = state.streak + 1;
   const threshold = limitStreakThreshold();
-  const cooldownUntil = streak >= threshold ? now + cooldownDurationMs() : 0;
+  const cooldownUntil = until || (streak >= threshold ? now + cooldownDurationMs() : 0);
   saveCircuit({ streak, cooldownUntil });
   return { streak, cooldownUntil, tripped: cooldownUntil > now };
 }
 
 export function recordOpencodeInfiniteSuccess() {
   const state = loadCircuit();
-  if (state.streak === 0 && state.cooldownUntil === 0) return;
+  // A success from an older in-flight request must not erase a newer limit.
+  if (state.cooldownUntil > Date.now() || (state.streak === 0 && state.cooldownUntil === 0)) return;
   saveCircuit({ streak: 0, cooldownUntil: 0 });
 }
 
@@ -181,6 +196,9 @@ export async function opencodeInfiniteStatus() {
   if (!opencodeInfiniteEnabled()) return { ok: false, message: "OpenCode Infinite disabled" };
   const status = await control("/status", { timeoutMs: 1500 });
   if (status.ok === false) return status;
+  if (status.healthy === false || status.ready === false || status.recovering || status.rotating) {
+    return { ok: false, message: "OpenCode Infinite chưa sẵn sàng. Hãy kiểm tra lại sau." };
+  }
   if (!(typeof status.mode === "string" && status.mode.trim()) && !status.control) {
     return { ok: false, message: "Invalid OpenCode Infinite status" };
   }
@@ -190,14 +208,14 @@ export async function opencodeInfiniteStatus() {
 export async function opencodeInfiniteHealthy() {
   if (!opencodeInfiniteEnabled()) return false;
   const now = Date.now();
-  if (now - _health.at < HEALTH_TTL_MS) return _health.ok;
+  if (_health && now >= _health.at && now - _health.at < HEALTH_TTL_MS) return _health.ok;
   const s = await opencodeInfiniteStatus();
-  _health = { ok: s.ok === true, at: now };
-  return _health.ok;
+  _health = s.ok === true ? { ok: true, at: now } : null;
+  return s.ok === true;
 }
 
 export function resetOpencodeInfiniteHealthCache() {
-  _health = { ok: false, at: 0 };
+  _health = null;
 }
 
 export async function opencodeInfiniteRotate(reason = "free-limit", signal = null) {

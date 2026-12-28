@@ -81,3 +81,28 @@ describe("provider test-models route kind routing", () => {
     );
   });
 });
+
+describe("saved website API aliases", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  it.each(["cw", "cgw"])("sends the configured %s prefix rather than an internal UUID", async prefix => {
+    const { POST } = await import("../../src/app/api/providers/[id]/test-models/route.js");
+    mocks.getProviderConnectionById.mockResolvedValue({ provider: "openai-compatible-chat-a", providerSpecificData: { prefix } });
+    mocks.getApiKeys.mockResolvedValue([{ key: "fixture", isActive: true }]);
+    const requests = [];
+    vi.stubGlobal("fetch", vi.fn(async (url, options) => {
+      if (String(url).endsWith("/models")) return Response.json({ models: [{ id: "demo" }] });
+      requests.push(JSON.parse(options.body).model);
+      return Response.json({ choices: [{ message: { role: "assistant", content: "ok" } }] });
+    }));
+    const res = await POST(null, { params: { id: "fixture" } });
+    expect(res.status).toBe(200);
+    expect(requests).toEqual([`${prefix}/demo`]);
+  });
+  it("does not probe an inactive connection", async () => {
+    const { POST } = await import("../../src/app/api/providers/[id]/test-models/route.js");
+    mocks.getProviderConnectionById.mockResolvedValue({ provider: "openai-compatible-chat-a", isActive: false });
+    vi.stubGlobal("fetch", vi.fn());
+    expect((await POST(null, { params: { id: "fixture" } })).status).toBe(400);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+});

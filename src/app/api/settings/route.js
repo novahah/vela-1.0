@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getSettings, updateSettings } from "@/lib/localDb";
+import { parseRuler } from "@/lib/ruler.js";
 import { parseAgentProfiles } from "@/lib/agentProfiles.js";
 import { applyOutboundProxyEnv } from "@/lib/network/outboundProxy";
 import { resetComboRotation } from "open-sse/services/combo.js";
@@ -70,6 +71,11 @@ export async function PATCH(request) {
       if (body[key] !== undefined && typeof body[key] !== "boolean") {
         return NextResponse.json({ error: "Tùy chọn tiết kiệm token không hợp lệ" }, { status: 400 });
       }
+    }
+    if (body.ruler !== undefined) {
+      const { config, error } = parseRuler(body.ruler);
+      if (error) return NextResponse.json({ error }, { status: 400 });
+      body.ruler = config;
     }
     if (body.agentProfiles !== undefined) {
       const { config, error } = parseAgentProfiles(body.agentProfiles);

@@ -33,3 +33,16 @@ it("defaults off, accepts only boolean switches and keeps saved presets intact",
     expect(await getSettings()).toMatchObject({ ...saved, [key]: true });
   }
 });
+
+it("keeps Ruler opt-in and preserves unrelated settings and the last good draft on bad input", async () => {
+  expect((await getSettings()).ruler).toEqual({ enabled: false, text: "" });
+  const ruler = { enabled: true, text: "  # Tiếng Việt\n\nGiữ nguyên định dạng.\n" };
+  expect((await patch({ ruler })).status).toBe(200);
+  for (const bad of [null, [], { enabled: 1, text: "x" }, { enabled: true, text: "  " },
+    { ...ruler, text: "x".repeat(65537) }, { ...ruler, text: "a\0b" }, { ...ruler, surprise: true }]) {
+    expect((await patch({ ruler: bad })).status).toBe(400);
+    expect((await getSettings()).ruler).toEqual(ruler);
+  }
+  expect((await patch({ ruler: { ...ruler, enabled: false } })).status).toBe(200);
+  expect((await getSettings()).ruler).toEqual({ ...ruler, enabled: false });
+});

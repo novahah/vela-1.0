@@ -1,5 +1,6 @@
 "use client";
 
+import { claudeCodeBaseUrl } from "open-sse/utils/compatibleEndpoint.js";
 import { useState } from "react";
 import { useApiKey, useExpandedResource, useModelAliases, useToolField, useToolStatus } from "./useToolCard";
 import { Card, Button, ModelSelectModal, ManualConfigModal, Tooltip } from "@/shared/components";
@@ -113,15 +114,8 @@ export default function ClaudeToolCard({
     }).catch(() => {});
   };
 
-  const getEffectiveBaseUrl = () => {
-    const url = customBaseUrl || baseUrl;
-    return url.endsWith("/v1") ? url : `${url}/v1`;
-  };
-
-  const getDisplayUrl = () => {
-    const url = customBaseUrl || baseUrl;
-    return url.endsWith("/v1") ? url : `${url}/v1`;
-  };
+  const getEffectiveBaseUrl = () => claudeCodeBaseUrl(customBaseUrl || baseUrl);
+  const getDisplayUrl = getEffectiveBaseUrl;
 
   const compactModel = modelMappings[COMPACT_MODEL.alias]?.trim() || "";
   const invalidCompactModel = compactModel !== "" && !isValidClaudeCompactModel(compactModel);
@@ -291,14 +285,15 @@ export default function ClaudeToolCard({
                   <span className="text-xs font-medium text-text-muted sm:text-right">Select Endpoint</span>
                   <span className="material-symbols-outlined hidden text-text-muted sm:inline" style={{ fontSize: "14px" }}>arrow_forward</span>
                   <BaseUrlSelect
-                    value={customBaseUrl || getDisplayUrl()}
+                    withV1={false}
+                    value={getDisplayUrl()}
                     onChange={setCustomBaseUrl}
                     requiresExternalUrl={tool.requiresExternalUrl}
                     tunnelEnabled={tunnelEnabled}
                     tunnelPublicUrl={tunnelPublicUrl}
                     tailscaleEnabled={tailscaleEnabled}
                     tailscaleUrl={tailscaleUrl}
-                    currentUrl={currentBaseUrl}
+                    currentUrl={claudeCodeBaseUrl(currentBaseUrl)}
                   />
                 </div>
 

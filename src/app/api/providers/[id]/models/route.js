@@ -1,3 +1,5 @@
+import { compatibleEndpoint } from "open-sse/utils/compatibleEndpoint.js";
+import { catalogRows } from "@/lib/providerProbe.js";
 import { NextResponse } from "next/server";
 import { getProviderConnectionById } from "@/models";
 import { isOpenAICompatibleProvider, isAnthropicCompatibleProvider } from "@/shared/constants/providers";
@@ -21,78 +23,20 @@ async function listModels({ params }, forceRefresh) {
       return NextResponse.json({ error: "No active catalog for this account" }, { status: 400 });
     }
 
-    if (isOpenAICompatibleProvider(connection.provider)) {
-      const baseUrl = connection.providerSpecificData?.baseUrl;
-      if (!baseUrl) {
-        return NextResponse.json({ error: "No base URL configured for OpenAI compatible provider" }, { status: 400 });
-      }
-      const url = `${baseUrl.replace(/\/$/, "")}/models`;
-      const response = await fetch(url, {
-        method: "GET",
-        headers: {
-          "Content-Type": "application/json",
-          "Authorization": `Bearer ${connection.apiKey}`,
-        },
+    const anthropic = isAnthropicCompatibleProvider(connection.provider);
+    if (isOpenAICompatibleProvider(connection.provider) || anthropic) {
+      const base = connection.providerSpecificData?.baseUrl;
+      if (!base) return NextResponse.json({ error: "Missing base URL" }, { status: 400 });
+      const headers = anthropic ? { "x-api-key": connection.apiKey, "anthropic-version": "2023-06-01" }
+        : { Authorization: `Bearer ${connection.apiKey}` };
+      const response = await fetch(compatibleEndpoint(base, "models"), {
+        method: "GET", headers, signal: AbortSignal.timeout(15000), redirect: "error", cache: "no-store",
       });
-
-      if (!response.ok) {
-        const errorText = await response.text();
-        console.log(`Error fetching models from ${connection.provider}:`, errorText);
-        return NextResponse.json(
-          { error: `Failed to fetch models: ${response.status}` },
-          { status: response.status }
-        );
-      }
-
-      const data = await response.json();
-      const models = data.data || data.models || [];
-
-      return NextResponse.json({
-        provider: connection.provider,
-        connectionId: connection.id,
-        models: withModelCapabilities(connection.provider, models)
-      });
-    }
-
-    if (isAnthropicCompatibleProvider(connection.provider)) {
-      let baseUrl = connection.providerSpecificData?.baseUrl;
-      if (!baseUrl) {
-        return NextResponse.json({ error: "No base URL configured for Anthropic compatible provider" }, { status: 400 });
-      }
-
-      baseUrl = baseUrl.replace(/\/$/, "");
-      if (baseUrl.endsWith("/messages")) {
-        baseUrl = baseUrl.slice(0, -9);
-      }
-
-      const url = `${baseUrl}/models`;
-      const response = await fetch(url, {
-        method: "GET",
-        headers: {
-          "Content-Type": "application/json",
-          "x-api-key": connection.apiKey,
-          "anthropic-version": "2023-06-01",
-          "Authorization": `Bearer ${connection.apiKey}`
-        },
-      });
-
-      if (!response.ok) {
-        const errorText = await response.text();
-        console.log(`Error fetching models from ${connection.provider}:`, errorText);
-        return NextResponse.json(
-          { error: `Failed to fetch models: ${response.status}` },
-          { status: response.status }
-        );
-      }
-
-      const data = await response.json();
-      const models = data.data || data.models || [];
-
-      return NextResponse.json({
-        provider: connection.provider,
-        connectionId: connection.id,
-        models: withModelCapabilities(connection.provider, models)
-      });
+      if (!response.ok) return NextResponse.json({ error: `Failed to fetch models: ${response.status}` }, { status: response.status });
+      const models = catalogRows(await response.json().catch(() => null));
+      if (!models) return NextResponse.json({ error: "Invalid model catalog" }, { status: 502 });
+      return NextResponse.json({ provider: connection.provider, connectionId: connection.id,
+        models: withModelCapabilities(connection.provider, models) });
     }
 
     const result = supportsLiveCatalog(connection)

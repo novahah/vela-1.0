@@ -111,6 +111,8 @@ const getPageInfo = (pathname) => {
       icon: "extension",
       breadcrumbs: [],
     };
+  if (pathname.includes("/ruler"))
+    return { title: "Ruler", description: "Quy tắc chung khi gửi yêu cầu qua Vela.", icon: "description", breadcrumbs: [] };
   if (pathname.includes("/agent-profiles"))
     return {
       title: "Hồ sơ trợ lý",

@@ -26,13 +26,15 @@ function AccountCard({
   const readStatus = useCallback(async () => {
     try {
       const res = await fetch(endpoint, { cache: "no-store" });
-      return await res.json();
+      const result = await res.json();
+      if (!res.ok) return { healthy: false, error: `Không thể đọc trạng thái (HTTP ${res.status}).` };
+      return result;
     } catch {
       return { healthy: false, error: `Không gọi được ${endpoint}` };
     }
   }, [endpoint]);
 
-  const { loading, load, publish } = useProviderResource(readStatus, setState);
+  const { loading, refreshing, refresh, load, publish } = useProviderResource(readStatus, setState);
 
   useEffect(() => {
     const status = state?.login?.status;
@@ -58,7 +60,7 @@ function AccountCard({
         body: JSON.stringify({ action, ...extra }),
       });
       const data = await res.json();
-      publish(data);
+      if (typeof data?.healthy === "boolean") publish(data);
       const ok = res.ok && data.ok !== false;
       if (action === "browser-login" && ok) {
         setNotice({ ok: true, text: "Đang mở Chromium — đăng nhập xong hệ thống tự lưu phiên và import model." });
@@ -69,7 +71,10 @@ function AccountCard({
         setConfirmDeleteId(null);
         setNotice({ ok: true, text: "Đã xóa tài khoản." });
       } else if (action === "sync-models" && ok) {
-        setNotice({ ok: true, text: `Đã import ${(data.syncedModels || []).length} model vào Vela & AGY.` });
+        const count = data.syncedModels?.length ?? 0;
+        const synced = count > 0 && data.agy?.antigravitySynced === true;
+        setNotice({ ok: synced, text: synced ? `Đã đồng bộ ${count} mô hình với AGY.`
+          : count ? `Đọc được ${count} mô hình. Chưa xác nhận đồng bộ với AGY.` : "Không có mô hình để đồng bộ." });
       } else if (action === "refresh" && ok) {
         setNotice({ ok: true, text: "Đã làm mới trạng thái & hạn mức." });
       } else if (!ok) {
@@ -98,7 +103,7 @@ function AccountCard({
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <p className="text-sm font-semibold">{title}</p>
-              {loading ? (
+              {loading || refreshing ? (
                 <Badge variant="default" size="sm">Checking</Badge>
               ) : healthy ? (
                 <Badge variant="success" size="sm">Running</Badge>
@@ -110,12 +115,13 @@ function AccountCard({
               </Badge>
             </div>
             <p className="text-xs text-text-muted truncate">
-              {healthy ? (accounts.healthy > 0 ? `${models.length} model đã nối Vela + AGY` : hint) : (state?.error || "Service chưa chạy")}
+              {loading ? "Đang đọc trạng thái…" : !healthy ? "Không nhận được trạng thái dịch vụ Web. Kiểm tra kết nối API riêng trong thẻ Mô hình." : !accounts.healthy ? "Chưa có tài khoản sẵn sàng." : models.length ? `${models.length} mô hình được liệt kê · chưa kiểm tra suy luận` : "Dịch vụ đang chạy nhưng không trả về mô hình."}
             </p>
           </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <Button size="sm" variant="secondary" icon="refresh" disabled={loading || refreshing || !!busy || loginActive} onClick={refresh}>Kiểm tra lại</Button>
           {loginActive ? (
             <Button size="sm" variant="secondary" icon="close" disabled={!!busy} onClick={() => act("cancel-login")}>
               Hủy

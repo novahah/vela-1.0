@@ -13,6 +13,7 @@ export async function POST(request, { params }) {
 
     return NextResponse.json({
       valid: result.valid,
+      statusCode: result.statusCode,
       error: result.error,
       refreshed: result.refreshed || false,
     });
