@@ -1,4 +1,4 @@
-# Vela 1.0.8
+# Vela 1.0.9
 
 ## English
 
@@ -41,7 +41,9 @@ Mỗi nhà cung cấp tự quy định hạn mức miễn phí. Một số nơi 
 
 ## Sao lưu và khôi phục cấu hình
 
-Vào **Giao diện và dữ liệu** trong phần cài đặt để tải xuống hoặc nhập bản sao lưu JSON. Tệp có thể chứa khóa API và thông tin đăng nhập, vì vậy hãy cất riêng và không chia sẻ. Khi nhập, kiểm tra tên tệp và số lượng bản ghi trước khi xác nhận bằng mật khẩu hiện tại. Việc khôi phục **thay thế** cấu hình, không gộp hai bản.
+Trong **Giao diện và dữ liệu**, chọn **Tải bản sao lưu** trước khi thay đổi cấu hình. Tệp JSON có thể chứa khóa API và thông tin đăng nhập, vì vậy hãy cất riêng và không chia sẻ.
+
+Chọn **Khôi phục từ tệp** và chỉ dùng tệp tin cậy. Kiểm tra tên tệp, số lượng bản ghi, trạng thái Ruler, hồ sơ và cảnh báo về quyền của khóa. Khôi phục **thay thế** cấu hình, không gộp hai bản. Nếu tệp thiếu Ruler hoặc hồ sơ, dữ liệu tương ứng hiện có sẽ bị xóa. Nếu đúng ý, đánh dấu **Tôi đồng ý thay thế cấu hình hiện tại** rồi xác nhận bằng mật khẩu hiện tại.
 
 Bản sao JSON không bao gồm thư viện kỹ năng, quyền Auto Skill, nhật ký và lịch sử sử dụng. Để chuyển toàn bộ dữ liệu, hãy dừng Vela và sao lưu cả thư mục dữ liệu. Các bản JSON trước 1.0.4 không lưu hạn mức và ngày hết hạn của khóa API. Sau khi nhập bản cũ, hãy kiểm tra và đặt lại các giới hạn này.
 

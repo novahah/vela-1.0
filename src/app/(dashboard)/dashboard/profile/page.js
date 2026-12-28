@@ -6,7 +6,7 @@ import Modal, { ConfirmModal } from "@/shared/components/Modal";
 import { useTheme } from "@/shared/hooks/useTheme";
 import { cn } from "@/shared/utils/cn";
 import { APP_CONFIG } from "@/shared/constants/config";
-import { readConfigBackup } from "@/shared/utils/configBackup";
+import { createPendingRestore } from "./restorePreview";
 
 async function fetchSettings(signal) {
   const res = await fetch("/api/settings", { cache: "no-store", signal });
@@ -24,10 +24,13 @@ export default function ProfilePage() {
   const [passwords, setPasswords] = useState({ current: "", new: "", confirm: "" });
   const [passStatus, setPassStatus] = useState({ type: "", message: "" });
   const [passLoading, setPassLoading] = useState(false);
-  const [dbLoading, setDbLoading] = useState(false);
+  const [dbAction, setDbAction] = useState("");
+  const dbLoading = !!dbAction;
   const [dbStatus, setDbStatus] = useState({ type: "", message: "" });
   const [dbAuth, setDbAuth] = useState({ open: false, mode: "", password: "" });
-  const pendingImportRef = useRef(null);
+  const [pendingRestore] = useState(createPendingRestore);
+  const dbSubmitting = useRef(false);
+  useEffect(() => () => pendingRestore.clear(), [pendingRestore]);
   const [oidcForm, setOidcForm] = useState({
     authMode: "password",
     oidcIssuerUrl: "",
@@ -634,7 +637,6 @@ export default function ProfilePage() {
   };
 
   const handleExportDatabase = async (password) => {
-    setDbLoading(true);
     setDbStatus({ type: "", message: "" });
     try {
       const res = await fetch("/api/settings/database", {
@@ -662,35 +664,32 @@ export default function ProfilePage() {
       setDbStatus({ type: "success", message: "Đã tải xuống bản sao lưu." });
     } catch {
       setDbStatus({ type: "error", message: "Không tải được bản sao lưu." });
-    } finally {
-      setDbLoading(false);
     }
   };
 
   const closeBackupDialog = () => {
-    pendingImportRef.current = null;
+    pendingRestore.clear();
     setDbAuth({ open: false, mode: "", password: "" });
   };
 
   const handleImportDatabase = async (event) => {
     const file = event.target.files?.[0];
     event.target.value = "";
-    if (!file || dbLoading) return;
+    if (!file || dbSubmitting.current) return;
+    closeBackupDialog();
     setDbStatus({ type: "", message: "" });
-    setDbLoading(true);
+    setDbAction("read");
     try {
-      const { payload, summary } = await readConfigBackup(file);
-      pendingImportRef.current = payload;
-      setDbAuth({ open: true, mode: "import", password: "", summary, filename: file.name });
+      const summary = await pendingRestore.preview(file);
+      if (!summary) return;
+      setDbAuth({ open: true, mode: "import", password: "", confirmed: false, summary, filename: file.name });
     } catch {
       setDbStatus({ type: "error", message: "Tệp không phải bản sao lưu Vela hợp lệ. Cấu hình hiện tại chưa thay đổi." });
-    } finally {
-      setDbLoading(false);
     }
+    setDbAction("");
   };
 
   const runImportDatabase = async (password, payload) => {
-    setDbLoading(true);
     try {
       const res = await fetch("/api/settings/database", {
         method: "POST",
@@ -713,18 +712,27 @@ export default function ProfilePage() {
       }
     } catch {
       setDbStatus({ type: "error", message: "Chưa xác nhận được kết quả khôi phục. Hãy tải lại trang để kiểm tra." });
-    } finally {
-      setDbLoading(false);
     }
   };
 
+  const canConfirmBackup = dbAuth.open && !!dbAuth.password && !dbLoading &&
+    (dbAuth.mode === "export" || (dbAuth.mode === "import" && dbAuth.confirmed));
+
   const handleDbAuthConfirm = async () => {
-    const { mode, password } = dbAuth;
-    if (!password || dbLoading) return;
-    const payload = pendingImportRef.current;
+    if (!canConfirmBackup || dbSubmitting.current) return;
+    const { mode, password, summary } = dbAuth;
+    const payload = pendingRestore.take(summary);
+    if (mode === "import" && !payload) return;
+    dbSubmitting.current = true;
+    setDbAction(mode);
     closeBackupDialog();
-    if (mode === "export") await handleExportDatabase(password);
-    else if (mode === "import" && payload) await runImportDatabase(password, payload);
+    try {
+      if (mode === "export") await handleExportDatabase(password);
+      else await runImportDatabase(password, payload);
+    } finally {
+      dbSubmitting.current = false;
+      setDbAction("");
+    }
   };
 
   const observabilityEnabled = settings.enableObservability === true;
@@ -755,7 +763,13 @@ export default function ProfilePage() {
     <div className="max-w-4xl mx-auto min-w-0">
       <div className="v-settings-tabs" role="group" aria-label="Nhóm cài đặt">
         {[["general", "Giao diện và dữ liệu"], ["security", "Bảo mật"], ["routing", "Định tuyến"], ["network", "Mạng và nhật ký"], ["account", "Phiên làm việc"]].map(([id,label]) =>
-          <button key={id} type="button" aria-pressed={id === panel} onClick={() => setPanel(id)}>{label}</button>)}
+          <button key={id} type="button" aria-pressed={id === panel} onClick={() => {
+            if (id !== panel && dbAction === "read") {
+              pendingRestore.clear();
+              setDbAction("");
+            }
+            setPanel(id);
+          }}>{label}</button>)}
       </div>
       <div className="flex flex-col gap-4">
         <section hidden={panel !== "general"} className="space-y-4 min-w-0">
@@ -806,20 +820,21 @@ export default function ProfilePage() {
                 variant="secondary"
                 icon="download"
                 onClick={() => setDbAuth({ open: true, mode: "export", password: "" })}
-                loading={dbLoading}
-                disabled={loading}
+                loading={dbAction === "export"}
+                disabled={loading || dbLoading}
                 className="w-full sm:w-auto"
               >
-                Download Backup
+                Tải bản sao lưu
               </Button>
               <Button
                 variant="outline"
                 icon="upload"
                 onClick={() => importFileRef.current?.click()}
+                loading={dbAction === "read" || dbAction === "import"}
                 disabled={loading || dbLoading}
                 className="w-full sm:w-auto"
               >
-                Import Backup
+                {dbAction === "read" ? "Đang kiểm tra tệp…" : dbAction === "import" ? "Đang khôi phục…" : "Khôi phục từ tệp"}
               </Button>
               <input
                 ref={importFileRef}
@@ -1654,24 +1669,41 @@ export default function ProfilePage() {
         isOpen={dbAuth.open}
         onClose={closeBackupDialog}
         title={dbAuth.mode === "import" ? "Khôi phục cấu hình" : "Tải xuống bản sao lưu"}
-        size="sm"
+        size={dbAuth.mode === "import" ? "lg" : "sm"}
         footer={
           <>
             <Button variant="ghost" onClick={closeBackupDialog} disabled={dbLoading}>
               Hủy
             </Button>
-            <Button variant={dbAuth.mode === "import" ? "danger" : "primary"} onClick={handleDbAuthConfirm} loading={dbLoading} disabled={!dbAuth.password}>
+            <Button variant={dbAuth.mode === "import" ? "danger" : "primary"} onClick={handleDbAuthConfirm} loading={dbLoading} disabled={!canConfirmBackup}>
               {dbAuth.mode === "import" ? "Khôi phục" : "Tải xuống"}
             </Button>
           </>
         }
       >
         {dbAuth.summary ? (
-          <div className="mb-4 space-y-2 text-sm" data-i18n-skip="true">
-            <p className="break-all font-semibold">{dbAuth.filename}</p>
-            <p className="text-text-muted">{dbAuth.summary.connections} kết nối · {dbAuth.summary.profiles} hồ sơ · {dbAuth.summary.keys} khóa API · {dbAuth.summary.pools} nhóm proxy</p>
-            <p>Thao tác này sẽ thay thế cấu hình hiện tại, kể cả các mục không có trong tệp. Thư viện kỹ năng và lịch sử sử dụng vẫn được giữ lại.</p>
-            {dbAuth.summary.legacyKeys && <p className="text-warning">Một số khóa thiếu thông tin hạn mức hoặc ngày hết hạn. Hãy kiểm tra và đặt lại các giới hạn này sau khi khôi phục.</p>}
+          <div className="mb-4 space-y-3 text-sm" data-i18n-skip="true">
+            <p className="break-all font-semibold"><bdi>{dbAuth.filename}</bdi></p>
+            <p><strong>Thay thế toàn bộ cấu hình, không gộp.</strong> Mục không có trong tệp sẽ bị xóa hoặc trở về mặc định. Cách đăng nhập và proxy có thể thay đổi. Chỉ dùng tệp đáng tin cậy.</p>
+            <div className="space-y-1 rounded-xl border border-border p-3">
+              <p className="font-semibold">Sau khi khôi phục</p>
+              <p>Ruler: {dbAuth.summary.rulerEnabled === null
+                ? <span className="text-warning">Không có trong tệp. Vela sẽ tắt Ruler và xóa quy tắc hiện tại.</span>
+                : dbAuth.summary.rulerEnabled ? "Bật cho chat" : "Tắt"}</p>
+              <p>Hồ sơ AI: {dbAuth.summary.profilesEnabled === null
+                ? <span className="text-warning">Không có trong tệp. Vela sẽ tắt tính năng và xóa hồ sơ cùng ghi chú hiện tại.</span>
+                : `${dbAuth.summary.profilesEnabled ? "Bật" : "Tắt"} · ${dbAuth.summary.profiles} hồ sơ`}</p>
+              <p className="text-text-muted">{dbAuth.summary.connections} kết nối · {dbAuth.summary.nodes} nhà cung cấp tùy chỉnh · {dbAuth.summary.keys} khóa API · {dbAuth.summary.pools} nhóm proxy</p>
+              <p className="text-text-muted">{dbAuth.summary.combos} combo · {dbAuth.summary.models} mô hình tùy chỉnh · {dbAuth.summary.aliases} bí danh mô hình · {dbAuth.summary.mitmTools} công cụ có cấu hình bí danh MITM · {dbAuth.summary.pricingProviders} nhà cung cấp có bảng giá riêng</p>
+            </div>
+            <p><strong>Giữ nguyên:</strong> thư viện kỹ năng, lựa chọn Auto Skill và lịch sử sử dụng.</p>
+            {dbAuth.summary.legacyKeys && <p className="text-warning">Một số khóa API thiếu hạn mức hoặc ngày hết hạn. Giới hạn bị thiếu sẽ không được áp dụng. Hãy kiểm tra lại sau khi khôi phục.</p>}
+            {dbAuth.summary.missingKeyAccess && <p className="text-warning">Một số khóa API thiếu thông tin phân quyền nên sẽ không bị giới hạn theo mô hình.</p>}
+            <label className="flex items-start gap-2 font-medium">
+              <input type="checkbox" className="mt-0.5 size-4 shrink-0 accent-primary" checked={dbAuth.confirmed}
+                onChange={e => setDbAuth(s => ({ ...s, confirmed: e.target.checked }))} />
+              Tôi đồng ý thay thế cấu hình hiện tại.
+            </label>
           </div>
         ) : (
           <p className="text-text-muted mb-3 text-sm">Bản sao lưu có thể chứa khóa API và thông tin đăng nhập. Hãy lưu tệp ở nơi an toàn.</p>
@@ -1682,9 +1714,14 @@ export default function ProfilePage() {
           label="Mật khẩu hiện tại"
           value={dbAuth.password}
           onChange={(e) => setDbAuth((s) => ({ ...s, password: e.target.value }))}
-          onKeyDown={(e) => { if (e.key === "Enter" && dbAuth.password) handleDbAuthConfirm(); }}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.nativeEvent.isComposing && !e.repeat) {
+              e.preventDefault();
+              handleDbAuthConfirm();
+            }
+          }}
           placeholder="Nhập mật khẩu hiện tại"
-          autoFocus
+          autoFocus={dbAuth.mode === "export"}
         />
       </Modal>
     </div>

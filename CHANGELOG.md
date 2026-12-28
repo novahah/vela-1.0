@@ -1,3 +1,9 @@
+# Vela 1.0.9
+
+- Kiểm tra dữ liệu trong bản sao lưu trước khi nhập, gồm tiền tố dịch vụ trùng, nhóm mô hình, bí danh và bảng giá. Không đưa nội dung tệp vào thông báo lỗi phân tích.
+- Trước khi thay cấu hình, cho biết số bản ghi, trạng thái Ruler và hồ sơ, cảnh báo giới hạn khóa bị thiếu. Yêu cầu xác nhận rõ ràng và ngăn gửi lặp.
+- Xuất dữ liệu nhất quán tại một thời điểm. Nếu đọc lại cấu hình ngay sau khi nhập thất bại, hoàn tác thay đổi trong cùng giao dịch.
+
 # Vela 1.0.8
 
 - Ruler phân biệt bản đang áp dụng với bản nháp. Xem trước nội dung dưới dạng văn bản trên máy. Nhắc khi bỏ thay đổi chưa lưu.

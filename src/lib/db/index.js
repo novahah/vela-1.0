@@ -74,10 +74,13 @@ export {
 // Export/import full DB
 export async function exportDb() {
   const db = await getAdapter();
-  const { exportSettings } = await import("./repos/settingsRepo.js");
+  return db.transaction(() => readConfigSnapshot(db));
+}
 
+// Read the raw settings and related rows synchronously in one transaction.
+function readConfigSnapshot(db) {
   const out = {
-    settings: await exportSettings(),
+    settings: parseJson(db.get(`SELECT data FROM settings WHERE id = 1`)?.data, {}),
     providerConnections: db.all(`SELECT * FROM providerConnections`).map((r) => ({ ...parseJson(r.data, {}), id: r.id, provider: r.provider, authType: r.authType, name: r.name, email: r.email, priority: r.priority, isActive: r.isActive === 1, createdAt: r.createdAt, updatedAt: r.updatedAt })),
     providerNodes: db.all(`SELECT * FROM providerNodes`).map((r) => ({ ...parseJson(r.data, {}), id: r.id, type: r.type, name: r.name, createdAt: r.createdAt, updatedAt: r.updatedAt })),
     proxyPools: db.all(`SELECT * FROM proxyPools`).map((r) => ({ ...parseJson(r.data, {}), id: r.id, isActive: r.isActive === 1, testStatus: r.testStatus, createdAt: r.createdAt, updatedAt: r.updatedAt })),
@@ -101,7 +104,7 @@ export async function importDb(input) {
   const payload = prepareConfigBackup(input);
   const db = await getAdapter();
 
-  db.transaction(() => {
+  const restored = db.transaction(() => {
     // Plain INSERTs after clearing the exported scopes make duplicate ids,
     // names or keys roll back the entire import instead of silently replacing rows.
     // Usage, the skill library and local Auto Skill consent are not in the export.
@@ -119,7 +122,7 @@ export async function importDb(input) {
       const { id, provider, authType, name, email, priority, isActive, createdAt, updatedAt, ...rest } = c;
       db.run(
         `INSERT INTO providerConnections(id, provider, authType, name, email, priority, isActive, data, createdAt, updatedAt) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [id, provider, authType || "oauth", name || null, email || null, priority ?? null, isActive === false ? 0 : 1, stringifyJson(rest), createdAt || new Date().toISOString(), updatedAt || new Date().toISOString()]
+        [id, provider, authType || "oauth", name ?? null, email ?? null, priority ?? null, isActive === false ? 0 : 1, stringifyJson(rest), createdAt || new Date().toISOString(), updatedAt || new Date().toISOString()]
       );
     }
     for (const n of payload.providerNodes) {
@@ -130,10 +133,10 @@ export async function importDb(input) {
       );
     }
     for (const p of payload.proxyPools) {
-      const { id, isActive, testStatus, createdAt, updatedAt, ...rest } = p;
+      const { id, isActive, testStatus = "unknown", createdAt, updatedAt, ...rest } = p;
       db.run(
         `INSERT INTO proxyPools(id, isActive, testStatus, data, createdAt, updatedAt) VALUES(?, ?, ?, ?, ?, ?)`,
-        [id, isActive === false ? 0 : 1, testStatus || "unknown", stringifyJson(rest), createdAt || new Date().toISOString(), updatedAt || new Date().toISOString()]
+        [id, isActive === false ? 0 : 1, testStatus, stringifyJson(rest), createdAt || new Date().toISOString(), updatedAt || new Date().toISOString()]
       );
     }
     for (const k of payload.apiKeys) {
@@ -141,7 +144,7 @@ export async function importDb(input) {
       db.run(
         `INSERT INTO apiKeys(id, key, name, note, machineId, isActive, createdAt, accessRestricted, accessAllow,
           limitType, limitValue, limitReset, expiresAt) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [k.id, k.key, k.name || null, k.note || null, k.machineId || null, k.isActive === false ? 0 : 1,
+        [k.id, k.key, k.name ?? null, k.note || null, k.machineId || null, k.isActive === false ? 0 : 1,
           k.createdAt || new Date().toISOString(), cols.accessRestricted, cols.accessAllow,
           ...limitToColumns(k.limit), k.expiresAt ?? null]
       );
@@ -149,7 +152,7 @@ export async function importDb(input) {
     for (const c of payload.combos) {
       db.run(
         `INSERT INTO combos(id, name, kind, models, createdAt, updatedAt) VALUES(?, ?, ?, ?, ?, ?)`,
-        [c.id, c.name, c.kind || null, stringifyJson(c.models || []), c.createdAt || new Date().toISOString(), c.updatedAt || new Date().toISOString()]
+        [c.id, c.name, c.kind ?? null, stringifyJson(c.models || []), c.createdAt || new Date().toISOString(), c.updatedAt || new Date().toISOString()]
       );
     }
     for (const [a, m] of Object.entries(payload.modelAliases)) {
@@ -165,10 +168,13 @@ export async function importDb(input) {
     for (const [provider, models] of Object.entries(payload.pricing)) {
       db.run(`INSERT INTO kv(scope, key, value) VALUES('pricing', ?, ?)`, [provider, stringifyJson(models || {})]);
     }
+
+    // A failed readback must roll back the replacement, not report failure after commit.
+    return readConfigSnapshot(db);
   });
 
   invalidatePricingCache();
-  return await exportDb();
+  return restored;
 }
 
 // Eager init helper (optional)
