@@ -2,6 +2,7 @@
 
 import { versionedCliBaseUrl } from "open-sse/utils/compatibleEndpoint.js";
 import { NextResponse } from "next/server";
+import { destinationConflict, explicitCliKey, invalidConfig, readForUpdate, validSections, validStrings } from "../settingsGuard.js";
 import { resolveCliApiKey } from "../resolveApiKey.js";
 import { ALIAS_TO_ID } from "@/shared/constants/providers";
 import { PROVIDER_ID_TO_ALIAS } from "@/shared/constants/models";
@@ -16,6 +17,13 @@ const execAsync = promisify(exec);
 
 const getConfigDir = () => path.join(os.homedir(), ".config", "opencode");
 const getConfigPath = () => path.join(getConfigDir(), "opencode.json");
+
+const readOpenCodeForUpdate = () => readForUpdate(getConfigPath(), config => {
+  const vela = config.provider?.vela;
+  return validSections(config.provider, vela, vela?.options, vela?.options?.headers, vela?.models, config.agent, config.agent?.explorer) &&
+    validStrings(config.model, config.agent?.explorer?.model, vela?.options?.baseURL, vela?.options?.apiKey) &&
+    Object.values(vela?.models || {}).every(entry => validSections(entry, entry?.variants, entry?.headers, entry?.options));
+});
 
 const ALIAS_TO_PROVIDER_ID = {
   ...Object.fromEntries(Object.entries(PROVIDER_ID_TO_ALIAS).map(([id, alias]) => [alias, id])),
@@ -117,7 +125,9 @@ export async function POST(request) {
     // Accept either `model` (string, legacy) or `models` (array of strings)
     const modelsArray = Array.isArray(models) ? models.slice() : (typeof model === "string" ? [model] : []);
 
-    if (!baseUrl || modelsArray.length === 0) {
+    const normalizedBaseUrl = versionedCliBaseUrl(baseUrl);
+    if (!normalizedBaseUrl || !validStrings(apiKey, activeModel, subagentModel) || !modelsArray.length ||
+        modelsArray.some(m => typeof m !== "string" || !m.trim() || m === "__proto__")) {
       return NextResponse.json({ error: "baseUrl and at least one model are required" }, { status: 400 });
     }
 
@@ -126,17 +136,27 @@ export async function POST(request) {
 
     await fs.mkdir(configDir, { recursive: true });
 
-    // Read existing config or start fresh
-    let config = {};
+    let config;
     try {
-      const existing = await fs.readFile(configPath, "utf-8");
-      config = JSON.parse(existing);
-    } catch (error) {
-      if (error.code !== "ENOENT") return NextResponse.json({ error: "Không thể đọc cấu hình hiện tại. Không ghi đè tệp." }, { status: 400 });
+      config = await readOpenCodeForUpdate() ?? {};
+    } catch {
+      return invalidConfig();
     }
 
-    const normalizedBaseUrl = versionedCliBaseUrl(baseUrl);
-    const keyToUse = await resolveCliApiKey(apiKey);
+    const previous = config.provider?.vela;
+    const changed = previous && versionedCliBaseUrl(previous.options?.baseURL) !== normalizedBaseUrl;
+    // Never resolve a dashboard fallback or forward saved headers to a new endpoint.
+    const explicit = explicitCliKey(apiKey);
+    if (changed) {
+      const saved = explicitCliKey(previous.options?.apiKey);
+      const modelHeaders = Object.values(previous.models || {}).some(entry =>
+        Object.keys(entry.headers || {}).length || entry.options?.apiKey || entry.options?.headers);
+      if ((saved && (!explicit || explicit === saved)) || Object.keys(previous.options?.headers || {}).length || modelHeaders) {
+        return destinationConflict();
+      }
+    }
+    const keyToUse = changed ? explicit : await resolveCliApiKey(apiKey);
+
     const effectiveSubagentModel = subagentModel || modelsArray[0];
 
     // Ensure provider object
@@ -157,7 +177,6 @@ export async function POST(request) {
 
     // Add or update entries for all requested models
     for (const m of modelsArray) {
-      if (!m || typeof m !== "string") continue;
       const entry = { name: m, modalities: { input: ["text", "image"], output: ["text"] } };
       // Keep variants the user already tuned; only generate them when absent.
       const variants = existingProvider.models[m]?.variants || buildEffortVariants(m);
@@ -206,16 +225,13 @@ export async function PATCH(request) {
     const { clearActiveModel } = await request.json();
     const configPath = getConfigPath();
 
-    let config = {};
+    let config;
     try {
-      const existing = await fs.readFile(configPath, "utf-8");
-      config = JSON.parse(existing);
-    } catch (error) {
-      if (error.code === "ENOENT") {
-        return NextResponse.json({ success: true, message: "No config file found" });
-      }
-      throw error;
+      config = await readOpenCodeForUpdate();
+    } catch {
+      return invalidConfig();
     }
+    if (!config) return NextResponse.json({ success: true, message: "No config file found" });
 
     if (clearActiveModel === true) {
       // Clear active model but keep models in the list
@@ -243,16 +259,13 @@ export async function DELETE(request) {
     const modelToRemove = searchParams.get("model");
     const configPath = getConfigPath();
 
-    let config = {};
+    let config;
     try {
-      const existing = await fs.readFile(configPath, "utf-8");
-      config = JSON.parse(existing);
-    } catch (error) {
-      if (error.code === "ENOENT") {
-        return NextResponse.json({ success: true, message: "No config file to reset" });
-      }
-      throw error;
+      config = await readOpenCodeForUpdate();
+    } catch {
+      return invalidConfig();
     }
+    if (!config) return NextResponse.json({ success: true, message: "No config file to reset" });
 
     // If specific model provided, remove just that model
     if (modelToRemove && config.provider?.["vela"]?.models) {

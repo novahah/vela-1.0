@@ -1,4 +1,4 @@
-# Vela 1.0.6
+# Vela 1.0.7
 
 Vela là cổng AI cá nhân chạy trên máy của bạn. Quản lý kết nối, xem hạn mức và gán hướng dẫn Markdown riêng cho từng mô hình trong một giao diện tiếng Việt.
 
@@ -17,7 +17,9 @@ Bảng điều khiển mặc định: <http://127.0.0.1:20128/dashboard/provider
 - Quy tắc được gửi cho nhà cung cấp. Không nhập khóa hay mật khẩu. Đây là chỉ dẫn cho mô hình, không phải cơ chế bảo đảm câu trả lời tuân thủ. Không áp dụng cho embedding hoặc các API tạo tệp đa phương tiện riêng.
 - **Kết nối AI → OpenCode Free → Kết nối → OpenCode Infinite**: tìm “OpenCode Inf” để mở thẻ dịch vụ phụ trợ. Nếu thấy **Chưa cấu hình**, **Đã tắt** hoặc **Ngoại tuyến**, kiểm tra dịch vụ rồi chọn **Kiểm tra lại**. Gói Vela không cài kèm dịch vụ này. Khi đã chọn Infinite, Vela không tự chuyển sang gửi trực tiếp nếu mất kết nối.
 - **Đang chờ**: xem thời điểm thử lại sớm nhất và đồng hồ đếm ngược. Khi hết giờ, thẻ chỉ cập nhật trạng thái, không tự gửi lại câu hỏi. **Đã kết nối** không bảo đảm từng mô hình còn hạn mức.
-- **Trò chuyện trên web**: liên kết trang chính thức tách biệt với API. Chọn đúng giao thức Chat, Responses hoặc Anthropic Messages khi thêm API. Gói web không thay cho quyền truy cập API. Với Claude Code, vào **Công cụ dòng lệnh** và áp dụng lại cấu hình để dùng địa chỉ gốc mới.
+- **Trò chuyện trên web**: liên kết trang chính thức tách biệt với API. Chọn đúng giao thức Chat, Responses hoặc Anthropic Messages khi thêm API. Gói web không thay cho quyền truy cập API. Đọc được danh mục không có nghĩa là mọi mô hình đều dùng được.
+- **Mô hình**: bật ít nhất một kết nối, kiểm tra tên đầy đủ rồi chọn **Kiểm tra** ở đúng dòng. Thao tác có thể dùng hạn mức. Nếu tiền tố trùng dịch vụ có sẵn hoặc không hợp lệ, Vela dùng ID dịch vụ thay thế khi sao chép và kiểm tra.
+- **Công cụ dòng lệnh**: khi đổi địa chỉ Claude Code, Codex hoặc OpenCode, kiểm tra lại máy chủ và khóa đã chọn. Nếu Vela báo không thể đọc cấu hình, hãy sao lưu rồi sửa tệp cũ trước khi áp dụng lại.
 
 ## Cập nhật
 

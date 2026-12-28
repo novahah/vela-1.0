@@ -1,5 +1,6 @@
 import { versionedCliBaseUrl } from "open-sse/utils/compatibleEndpoint.js";
 import { NextResponse } from "next/server";
+import { destinationConflict, explicitCliKey, invalidConfig, readForUpdate, validSections, validStrings } from "../settingsGuard.js";
 import { exec } from "child_process";
 import { promisify } from "util";
 import fs from "fs/promises";
@@ -14,32 +15,11 @@ const execAsync = promisify(exec);
 const getCodexDir = () => path.join(os.homedir(), ".codex");
 const getCodexConfigPath = () => path.join(getCodexDir(), "config.toml");
 
-// Flatten confbox-parsed TOML into a writable object, preserving nested tables
-const parsedToWritable = (obj) => obj ?? {};
-
-// Set a nested key from a flat dotted path, creating intermediate objects as needed
-const setNestedSection = (obj, dottedKey, value) => {
-  const keys = dottedKey.split(".");
-  let cur = obj;
-  for (let i = 0; i < keys.length - 1; i++) {
-    if (cur[keys[i]] == null || typeof cur[keys[i]] !== "object") {
-      cur[keys[i]] = {};
-    }
-    cur = cur[keys[i]];
-  }
-  cur[keys[keys.length - 1]] = value;
-};
-
-// Delete a nested key from a flat dotted path
-const deleteNestedSection = (obj, dottedKey) => {
-  const keys = dottedKey.split(".");
-  let cur = obj;
-  for (let i = 0; i < keys.length - 1; i++) {
-    cur = cur?.[keys[i]];
-    if (cur == null) return;
-  }
-  delete cur[keys[keys.length - 1]];
-};
+const readCodexForUpdate = () => readForUpdate(getCodexConfigPath(), config => {
+  const vela = config.model_providers?.vela;
+  return validSections(config.agents, config.model_providers, vela, vela?.http_headers) &&
+    validStrings(config.model, config.model_provider, config.agents?.default_subagent_model, vela?.base_url, vela?.http_headers?.Authorization);
+}, parseTOML);
 
 // Check if codex CLI is installed (via which/where or config file exists)
 const checkCodexInstalled = async () => {
@@ -110,8 +90,8 @@ export async function GET() {
 export async function POST(request) {
   try {
     const { baseUrl, apiKey, model, subagentModel } = await request.json();
-    
-    if (!baseUrl || !apiKey || !model) {
+    const normalizedBaseUrl = versionedCliBaseUrl(baseUrl);
+    if (!normalizedBaseUrl || !validStrings(apiKey, model, subagentModel) || !apiKey?.trim() || !model?.trim()) {
       return NextResponse.json({ error: "baseUrl, apiKey and model are required" }, { status: 400 });
     }
 
@@ -121,31 +101,38 @@ export async function POST(request) {
     // Ensure directory exists
     await fs.mkdir(codexDir, { recursive: true });
 
-    // Read and parse existing config
-    let parsed = {};
+    let parsed;
     try {
-      const existingConfig = await fs.readFile(configPath, "utf-8");
-      parsed = parsedToWritable(parseTOML(existingConfig));
-    } catch (error) {
-      if (error.code !== "ENOENT") return NextResponse.json({ error: "Không thể đọc cấu hình hiện tại. Không ghi đè tệp." }, { status: 400 });
+      parsed = await readCodexForUpdate() ?? {};
+    } catch {
+      return invalidConfig();
+    }
+
+    // The dashboard can resubmit the active provider's preselected header.
+    const authorization = `Bearer ${apiKey.trim()}`;
+    parsed.model_providers ??= {};
+    const providers = parsed.model_providers;
+    for (const previous of [providers[parsed.model_provider], providers.vela]) {
+      const header = previous?.http_headers?.Authorization;
+      if (explicitCliKey(apiKey) && typeof header === "string" && header.trim().replace(/^Bearer\s+/i, "Bearer ") === authorization &&
+          versionedCliBaseUrl(previous.base_url) !== normalizedBaseUrl) return destinationConflict();
     }
 
     // Select Vela without replacing any other configured provider.
     parsed.model = model;
     parsed.model_provider = "vela";
 
-    // Ensure /v1 suffix is added only once
-    const normalizedBaseUrl = versionedCliBaseUrl(baseUrl);
     // Custom providers ignore auth.json - the key must travel as a static header
-    setNestedSection(parsed, "model_providers.vela", {
+    providers.vela = {
       name: "Vela",
       base_url: normalizedBaseUrl,
       wire_api: "responses",
-      http_headers: { Authorization: `Bearer ${apiKey}` },
-    });
+      http_headers: { Authorization: authorization },
+    };
 
     // Custom roles under agents.<role> belong to the user; keep them intact.
-    setNestedSection(parsed, "agents.default_subagent_model", subagentModel || model);
+    parsed.agents ??= {};
+    parsed.agents.default_subagent_model = subagentModel || model;
 
     // Write merged config
     const configContent = stringifyTOML(parsed);
@@ -167,30 +154,23 @@ export async function DELETE() {
   try {
     const configPath = getCodexConfigPath();
 
-    // Read and parse existing config
-    let parsed = {};
+    let parsed;
     try {
-      const existingConfig = await fs.readFile(configPath, "utf-8");
-      parsed = parsedToWritable(parseTOML(existingConfig));
-    } catch (error) {
-      if (error.code === "ENOENT") {
-        return NextResponse.json({
-          success: true,
-          message: "No config file to reset",
-        });
-      }
-      throw error;
+      parsed = await readCodexForUpdate();
+    } catch {
+      return invalidConfig();
     }
+    if (!parsed) return NextResponse.json({ success: true, message: "No config file to reset" });
 
     // Remove Vela related root fields only if they point to Vela
     if (parsed.model_provider === "vela") {
       delete parsed.model;
       delete parsed.model_provider;
-      deleteNestedSection(parsed, "agents.default_subagent_model");
+      delete parsed.agents?.default_subagent_model;
     }
 
     // Remove Vela provider section
-    deleteNestedSection(parsed, "model_providers.vela");
+    delete parsed.model_providers?.vela;
 
     // Write updated config
     const configContent = stringifyTOML(parsed);

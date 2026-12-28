@@ -1,3 +1,9 @@
+# Vela 1.0.7
+
+- Kiểm tra API tương thích và OpenCode Free không còn báo thành công khi danh mục trống hoặc phản hồi thử mô hình sai định dạng. Phân biệt hết thời gian chờ với lỗi kết nối.
+- Sao chép và kiểm tra mô hình bằng cùng một tên, nhận cả bí danh đã lưu và báo lỗi ngay tại từng mô hình. Dùng ID dịch vụ nếu tiền tố không hợp lệ hoặc trùng tên dịch vụ có sẵn.
+- Giữ đường dẫn riêng của máy chủ khi chuẩn hóa địa chỉ Claude Code, Codex và OpenCode. Không ghi đè tệp cấu hình không đọc được hoặc tự mang thông tin xác thực cũ sang địa chỉ mới.
+
 # Vela 1.0.6
 
 - OpenCode Infinite phân biệt chưa cấu hình, đã tắt và ngoại tuyến. Thẻ dịch vụ hiển thị giờ thử lại, đếm ngược ngay cả khi đồng hồ trình duyệt bị lệch và tự kiểm tra trạng thái khi hết thời gian chờ.

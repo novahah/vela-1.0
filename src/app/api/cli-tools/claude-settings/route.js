@@ -2,6 +2,7 @@
 
 import { claudeCodeBaseUrl } from "open-sse/utils/compatibleEndpoint.js";
 import { NextResponse } from "next/server";
+import { destinationConflict, explicitCliKey, invalidConfig, readForUpdate, validSections, validStrings } from "../settingsGuard.js";
 import { exec } from "child_process";
 import { promisify } from "util";
 import fs from "fs/promises";
@@ -63,21 +64,24 @@ const readClaudeJson = async () => {
   }
 };
 
-const writeClaudeJsonMcp = async (mcpServers) => {
-  const filePath = getClaudeJsonPath();
-  let data = {};
-  try {
-    data = JSON.parse(await fs.readFile(filePath, "utf-8"));
-  } catch (error) {
-    if (error.code !== "ENOENT") throw error;
-  }
+const readSettingsForUpdate = () => readForUpdate(getClaudeSettingsPath(), settings => {
+  const env = settings.env;
+  return validSections(env, settings._velaCompactRestore) &&
+    validStrings(env?.ANTHROPIC_BASE_URL, env?.ANTHROPIC_AUTH_TOKEN, env?.ANTHROPIC_API_KEY, env?.ANTHROPIC_CUSTOM_HEADERS);
+});
+const readMcpForUpdate = () => readForUpdate(getClaudeJsonPath(), data => validSections(data.mcpServers, data.mcpServers?.exa));
+
+const writeClaudeJsonMcp = async (data, mcpServers) => {
+  if (!mcpServers && !data?.mcpServers?.exa) return;
+  data ??= {};
+
   if (mcpServers && Object.keys(mcpServers).length > 0) {
     data.mcpServers = { ...(data.mcpServers || {}), ...mcpServers };
   } else if (data.mcpServers) {
     delete data.mcpServers.exa;
     if (Object.keys(data.mcpServers).length === 0) delete data.mcpServers;
   }
-  await fs.writeFile(filePath, JSON.stringify(data, null, 2));
+  await fs.writeFile(getClaudeJsonPath(), JSON.stringify(data, null, 2));
 };
 
 
@@ -154,34 +158,41 @@ export async function POST(request) {
   try {
     const { env, exaMcpEnabled, autoCompactWindow, compactModel } = await request.json();
 
-    if (!env || typeof env !== "object" || Array.isArray(env)) {
+    if (!env || typeof env !== "object" || Array.isArray(env) || !validStrings(env.ANTHROPIC_AUTH_TOKEN)) {
       return NextResponse.json({ error: "Invalid env object" }, { status: 400 });
     }
     if (compactModel !== undefined && compactModel !== "" && !isValidClaudeCompactModel(compactModel)) {
       return NextResponse.json({ error: "Invalid compact model" }, { status: 400 });
     }
 
-    const settingsPath = getClaudeSettingsPath();
-    const claudeDir = path.dirname(settingsPath);
-
-    // Ensure .claude directory exists
-    await fs.mkdir(claudeDir, { recursive: true });
-
-    // Read current settings
-    let currentSettings = {};
-    try {
-      const content = await fs.readFile(settingsPath, "utf-8");
-      currentSettings = JSON.parse(content);
-    } catch (error) {
-      if (error.code !== "ENOENT") {
-        throw error;
-      }
+    if (env.ANTHROPIC_BASE_URL !== undefined) {
+      env.ANTHROPIC_BASE_URL = claudeCodeBaseUrl(env.ANTHROPIC_BASE_URL);
+      if (!env.ANTHROPIC_BASE_URL) return NextResponse.json({ error: "Invalid API URL" }, { status: 400 });
     }
 
-    if (env.ANTHROPIC_BASE_URL) env.ANTHROPIC_BASE_URL = claudeCodeBaseUrl(env.ANTHROPIC_BASE_URL);
+    const settingsPath = getClaudeSettingsPath();
+    await fs.mkdir(path.dirname(settingsPath), { recursive: true });
 
-    // Keep an existing token (real key or earlier config); only add when absent — Reset clears it.
-    if (currentSettings.env?.ANTHROPIC_AUTH_TOKEN) {
+    // Validate both documents before either is written.
+    let currentSettings, claudeJson;
+    try {
+      currentSettings = await readSettingsForUpdate() ?? {};
+      if (EXA_PLUGIN) claudeJson = await readMcpForUpdate();
+    } catch {
+      return invalidConfig();
+    }
+
+    const previous = currentSettings.env;
+    if (env.ANTHROPIC_BASE_URL && env.ANTHROPIC_BASE_URL !== claudeCodeBaseUrl(previous?.ANTHROPIC_BASE_URL)) {
+      // A preselected token is not consent to transfer it. Leave both files intact
+      // if an old credential or non-Vela custom header would follow the new URL.
+      const selected = env.ANTHROPIC_AUTH_TOKEN?.trim();
+      const saved = explicitCliKey(previous?.ANTHROPIC_AUTH_TOKEN);
+      if ((saved && (!selected || selected === saved)) ||
+          previous?.ANTHROPIC_API_KEY || readCompactHeaders(previous).other.trim() || currentSettings.apiKeyHelper) {
+        return destinationConflict();
+      }
+    } else if (previous?.ANTHROPIC_AUTH_TOKEN) {
       delete env.ANTHROPIC_AUTH_TOKEN;
     }
 
@@ -209,7 +220,7 @@ export async function POST(request) {
 
     // Exa MCP toggle — write to ~/.claude.json (CLI reads mcpServers from here).
     if (EXA_PLUGIN) {
-      await writeClaudeJsonMcp(exaMcpEnabled ? { exa: buildExaMcpEntry() } : null);
+      await writeClaudeJsonMcp(claudeJson, exaMcpEnabled ? { exa: buildExaMcpEntry() } : null);
     }
 
     return NextResponse.json({
@@ -241,20 +252,14 @@ export async function DELETE() {
   try {
     const settingsPath = getClaudeSettingsPath();
 
-    // Read current settings
-    let currentSettings = {};
+    let currentSettings, claudeJson;
     try {
-      const content = await fs.readFile(settingsPath, "utf-8");
-      currentSettings = JSON.parse(content);
-    } catch (error) {
-      if (error.code === "ENOENT") {
-        return NextResponse.json({
-          success: true,
-          message: "No settings file to reset",
-        });
-      }
-      throw error;
+      currentSettings = await readSettingsForUpdate();
+      if (currentSettings) claudeJson = await readMcpForUpdate();
+    } catch {
+      return invalidConfig();
     }
+    if (!currentSettings) return NextResponse.json({ success: true, message: "No settings file to reset" });
 
     // Remove specified env fields
     if (currentSettings.env) {
@@ -270,7 +275,7 @@ export async function DELETE() {
     }
 
     // Remove injected MCP servers (Exa) from ~/.claude.json
-    await writeClaudeJsonMcp(null);
+    await writeClaudeJsonMcp(claudeJson, null);
 
     // Write updated settings
     await fs.writeFile(settingsPath, JSON.stringify(currentSettings, null, 2));
