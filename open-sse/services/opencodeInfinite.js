@@ -11,6 +11,7 @@ const TOKEN_RE = /^[0-9a-f]{64}$/;
 const HEALTH_TTL_MS = 10000;
 const DEFAULT_LIMIT_STREAK = 6;
 const DEFAULT_COOLDOWN_MS = 10 * 60 * 1000;
+const MAX_DATE_MS = 8640000000000000; // ECMAScript Date range
 
 let _health = null;
 let _circuit = null;
@@ -25,9 +26,14 @@ function limitStreakThreshold() {
   return Number.isFinite(n) && n > 0 ? n : DEFAULT_LIMIT_STREAK;
 }
 
-function cooldownDurationMs() {
-  const n = parseInt(env("OPENCODE_INFINITE_COOLDOWN_MS"), 10);
-  return Number.isFinite(n) && n >= 0 ? n : DEFAULT_COOLDOWN_MS;
+function validDeadline(ms) {
+  return Number.isSafeInteger(ms) && ms >= 0 && ms <= MAX_DATE_MS;
+}
+
+function cooldownDurationMs(now) {
+  const raw = env("OPENCODE_INFINITE_COOLDOWN_MS");
+  const n = Number(raw);
+  return /^\d+$/.test(raw) && validDeadline(now + n) ? n : DEFAULT_COOLDOWN_MS;
 }
 
 function circuitFile() {
@@ -39,12 +45,13 @@ function circuitFile() {
 function loadCircuit() {
   // The dashboard and the executor may have separate module instances.
   // Only keep a local override if persisting the most recent change failed.
-  if (_circuit) return _circuit;
+  const file = circuitFile();
+  if (_circuit?.file === file) return _circuit.state;
   try {
-    const raw = JSON.parse(fs.readFileSync(circuitFile(), "utf8"));
+    const raw = JSON.parse(fs.readFileSync(file, "utf8"));
     return {
-      streak: Number.isFinite(raw?.streak) ? Math.max(0, Math.floor(raw.streak)) : 0,
-      cooldownUntil: Number.isFinite(raw?.cooldownUntil) ? raw.cooldownUntil : 0,
+      streak: Number.isSafeInteger(raw?.streak) && raw.streak > 0 ? raw.streak : 0,
+      cooldownUntil: validDeadline(raw?.cooldownUntil) ? raw.cooldownUntil : 0,
     };
   } catch {
     return { streak: 0, cooldownUntil: 0 };
@@ -52,15 +59,15 @@ function loadCircuit() {
 }
 
 function saveCircuit(state) {
+  const file = circuitFile();
   try {
-    const file = circuitFile();
     fs.mkdirSync(path.dirname(file), { recursive: true });
     const tmp = file + "." + process.pid + ".tmp";
     fs.writeFileSync(tmp, JSON.stringify(state), { mode: 0o600 });
     fs.renameSync(tmp, file);
     _circuit = null;
   } catch {
-    _circuit = state;
+    _circuit = { file, state };
   }
 }
 
@@ -71,11 +78,38 @@ function currentCircuit(now) {
     : state;
 }
 
+function httpDateMs(raw, now) {
+  // Normalize the two obsolete HTTP-date forms to IMF-fixdate before validating.
+  const rfc850 = /^(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday), (\d{2})-(\w{3})-(\d{2}) (\d{2}:\d{2}:\d{2}) GMT$/.exec(raw);
+  const asctime = /^(\w{3}) (\w{3}) ( \d|\d{2}) (\d{2}:\d{2}:\d{2}) (\d{4})$/.exec(raw);
+  let cutoff;
+  if (rfc850) {
+    const [, weekday, day, month, yy, time] = rfc850;
+    // RFC 9110: two-digit years more than 50 years ahead refer to the past.
+    cutoff = new Date(now);
+    cutoff.setUTCFullYear(cutoff.getUTCFullYear() + 50);
+    const maxYear = cutoff.getUTCFullYear();
+    const year = maxYear - ((maxYear - Number(yy)) % 100);
+    raw = `${weekday.slice(0, 3)}, ${day} ${month} ${year} ${time} GMT`;
+  } else if (asctime) {
+    const [, weekday, month, day, time, year] = asctime;
+    raw = `${weekday}, ${day.replace(" ", "0")} ${month} ${year} ${time} GMT`;
+  }
+  // Date.parse alone normalizes impossible dates and accepts non-HTTP formats.
+  if (raw.length !== 29) return 0;
+  const date = new Date(raw);
+  if (date.toUTCString() !== raw || (cutoff && date > cutoff)) return 0;
+  return date.getTime();
+}
+
 function retryDeadline(value, now) {
-  const raw = String(value ?? "").trim();
+  if (typeof value !== "string" && typeof value !== "number") return 0;
+  const header = String(value);
+  if (/[^\w,: \t-]/.test(header)) return 0;
+  const raw = header.trim();
   if (!raw) return 0;
-  const time = /^\d+$/.test(raw) ? now + Number(raw) * 1000 : Date.parse(raw);
-  return Number.isSafeInteger(time) && time > now && time <= 8640000000000000 ? time : 0;
+  const time = /^\d+$/.test(raw) ? now + Number(raw) * 1000 : httpDateMs(raw, now);
+  return validDeadline(time) && time > now ? time : 0;
 }
 
 export function recordOpencodeInfiniteLimit(now = Date.now(), retryAfter = null) {
@@ -85,9 +119,9 @@ export function recordOpencodeInfiniteLimit(now = Date.now(), retryAfter = null)
     if (until > state.cooldownUntil) saveCircuit({ ...state, cooldownUntil: until });
     return { ...state, cooldownUntil: Math.max(until, state.cooldownUntil), tripped: true };
   }
-  const streak = state.streak + 1;
+  const streak = Math.min(state.streak + 1, Number.MAX_SAFE_INTEGER);
   const threshold = limitStreakThreshold();
-  const cooldownUntil = until || (streak >= threshold ? now + cooldownDurationMs() : 0);
+  const cooldownUntil = until || (streak >= threshold ? now + cooldownDurationMs(now) : 0);
   saveCircuit({ streak, cooldownUntil });
   return { streak, cooldownUntil, tripped: cooldownUntil > now };
 }
@@ -139,10 +173,14 @@ function readToken() {
   }
 }
 
+function explicitlyDisabled() {
+  return ["off", "false", "0", "direct", "none"].includes(env("OPENCODE_INFINITE_GATE").toLowerCase()) ||
+    ["0", "false", "off", "no"].includes(env("OPENCODE_INFINITE").toLowerCase());
+}
+
 export function opencodeInfiniteEnabled() {
-  if (["off", "false", "0", "direct", "none"].includes(env("OPENCODE_INFINITE_GATE").toLowerCase())) return false;
+  if (explicitlyDisabled()) return false;
   const flag = env("OPENCODE_INFINITE").toLowerCase();
-  if (flag === "0" || flag === "false" || flag === "off" || flag === "no") return false;
   if (flag === "1" || flag === "true" || flag === "on" || flag === "yes") return true;
   return !!readToken();
 }
@@ -192,8 +230,7 @@ async function control(route, { method = "GET", body, timeoutMs = 300000, signal
   }
 }
 
-export async function opencodeInfiniteStatus() {
-  if (!opencodeInfiniteEnabled()) return { ok: false, message: "OpenCode Infinite disabled" };
+async function readStatus() {
   const status = await control("/status", { timeoutMs: 1500 });
   if (status.ok === false) return status;
   if (status.healthy === false || status.ready === false || status.recovering || status.rotating) {
@@ -205,13 +242,32 @@ export async function opencodeInfiniteStatus() {
   return { ...status, ok: true };
 }
 
+export async function opencodeInfiniteStatus() {
+  resetOpencodeInfiniteHealthCache();
+  if (explicitlyDisabled()) return { ok: false, message: "OpenCode Infinite disabled" };
+  if (!readToken()) return { ok: false, message: "OpenCode Infinite not configured" };
+  return readStatus();
+}
+
+function healthKey() {
+  if (explicitlyDisabled() || !readToken()) return "";
+  return JSON.stringify([stateDir(), env("OPENCODE_INFINITE_GATE") || DEFAULT_GATE, opencodeInfiniteControlUrl()]);
+}
+
 export async function opencodeInfiniteHealthy() {
-  if (!opencodeInfiniteEnabled()) return false;
+  const key = healthKey();
+  if (!key) {
+    resetOpencodeInfiniteHealthCache();
+    return false;
+  }
   const now = Date.now();
-  if (_health && now >= _health.at && now - _health.at < HEALTH_TTL_MS) return _health.ok;
-  const s = await opencodeInfiniteStatus();
-  _health = s.ok === true ? { ok: true, at: now } : null;
-  return s.ok === true;
+  if (_health?.ok && _health.key === key && now >= _health.at && now - _health.at < HEALTH_TTL_MS) return true;
+  // A late response must not re-populate a reset or superseded cache entry.
+  const probe = { key, at: now, ok: false };
+  _health = probe;
+  const status = await readStatus();
+  probe.ok = status.ok === true && key === healthKey();
+  return probe.ok;
 }
 
 export function resetOpencodeInfiniteHealthCache() {

@@ -1,4 +1,4 @@
-# Vela 1.0.5
+# Vela 1.0.6
 
 ## English
 
@@ -14,11 +14,12 @@ Each provider sets its own free usage limits. Some offer both free and paid mode
 
 Mỗi nhà cung cấp tự quy định hạn mức miễn phí. Một số nơi có cả mô hình miễn phí và trả phí. Các kết nối bạn tự thêm hoặc đã lưu từ trước có thể phát sinh chi phí.
 
-## Ruler và kết nối trong 1.0.5
+## Ruler và kết nối
 
 - Vào **Ruler**, soạn hoặc nhập Markdown, bật **Bật Ruler** rồi **Lưu quy tắc**. Mặc định tắt. Khi bật, Vela gắn nội dung vào từng yêu cầu chat, kể cả khi dùng hồ sơ, kỹ năng, bí danh hoặc chuyển mô hình trong nhóm. Nếu không gắn được chỉ dẫn, Vela trả lỗi trước khi gửi. Tắt rồi lưu để giữ bản nháp. Ruler khác với ghi chú dùng lại trong Hồ sơ trợ lý.
 - Quy tắc được gửi cho nhà cung cấp. Không nhập khóa hay mật khẩu. Đây là chỉ dẫn cho mô hình, không phải cơ chế bảo đảm câu trả lời tuân thủ. Không áp dụng cho embedding hoặc các API tạo tệp đa phương tiện riêng.
-- **Kết nối AI → OpenCode Free → Kết nối → OpenCode Infinite**: tìm “OpenCode Inf” để mở thẻ dịch vụ phụ trợ. Trạng thái dịch vụ không xác nhận quyền chạy từng mô hình. Khi Infinite được chọn, Vela không tự gửi trực tiếp nếu dịch vụ mất kết nối. Gói cài đặt không bao gồm dịch vụ phụ trợ.
+- **Kết nối AI → OpenCode Free → Kết nối → OpenCode Infinite**: tìm “OpenCode Inf” để mở thẻ dịch vụ phụ trợ. Nếu thấy **Chưa cấu hình**, **Đã tắt** hoặc **Ngoại tuyến**, kiểm tra dịch vụ rồi chọn **Kiểm tra lại**. Gói Vela không cài kèm dịch vụ này. Khi đã chọn Infinite, Vela không tự chuyển sang gửi trực tiếp nếu mất kết nối.
+- **Đang chờ**: xem thời điểm thử lại sớm nhất và đồng hồ đếm ngược. Khi hết giờ, thẻ chỉ cập nhật trạng thái, không tự gửi lại câu hỏi. **Đã kết nối** không bảo đảm từng mô hình còn hạn mức.
 - **Trò chuyện trên web**: liên kết trang chính thức tách biệt với API. Chọn đúng giao thức Chat, Responses hoặc Anthropic Messages khi thêm API. Gói web không thay cho quyền truy cập API. Với Claude Code, vào **Công cụ dòng lệnh** và áp dụng lại cấu hình để dùng địa chỉ gốc mới.
 
 ## Tải và cập nhật

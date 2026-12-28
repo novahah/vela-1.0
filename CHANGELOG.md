@@ -1,3 +1,9 @@
+# Vela 1.0.6
+
+- OpenCode Infinite phân biệt chưa cấu hình, đã tắt và ngoại tuyến. Thẻ dịch vụ hiển thị giờ thử lại, đếm ngược ngay cả khi đồng hồ trình duyệt bị lệch và tự kiểm tra trạng thái khi hết thời gian chờ.
+- Đọc `Retry-After` theo số giây hoặc ngày giờ HTTP. Bỏ qua mốc không hợp lệ và kiểm tra lại trạng thái khi cấu hình dịch vụ thay đổi.
+- Dừng thử lại khi người dùng hủy yêu cầu. Giữ nội dung lỗi hạn mức và bổ sung thời gian chờ nếu Vela vừa tạm ngừng gửi mà phản hồi chưa có `Retry-After`.
+
 # Vela 1.0.5
 
 - Thêm trang Ruler cho quy tắc Markdown chung, độc lập với hồ sơ và kỹ năng. Lưu vào cấu hình và bản sao lưu. Kiểm tra trường chỉ dẫn trước khi gửi từng lượt chat.

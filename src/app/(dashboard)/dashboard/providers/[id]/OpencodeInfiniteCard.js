@@ -4,6 +4,17 @@
 import { useCallback, useEffect, useState } from "react";
 import useProviderResource from "../useProviderResource";
 import { Card, Badge, Button } from "@/shared/components";
+import { infiniteView, watchRetry } from "./infiniteView";
+
+function RetryCountdown({ at, refresh }) {
+  const [remaining, setRemaining] = useState("");
+  useEffect(() => watchRetry(at, setRemaining, refresh), [at, refresh]);
+  return (
+    <span role="timer" aria-live="off" className="text-xs font-medium tabular-nums">
+      {remaining && `Còn ${remaining}`}
+    </span>
+  );
+}
 
 export default function OpencodeInfiniteCard() {
   const [state, setState] = useState(null);
@@ -11,17 +22,17 @@ export default function OpencodeInfiniteCard() {
   const [notice, setNotice] = useState(null);
 
   const readStatus = useCallback(async () => {
+    setNotice(null);
     try {
       const res = await fetch("/api/providers/opencode/infinite", { cache: "no-store" });
-      const data = await res.json();
-      if (!res.ok) return { healthy: false, status: { ok: false, message: data?.error || `HTTP ${res.status}` } };
-      return data;
+      return res.ok ? await res.json() : null;
     } catch {
-      return { healthy: false, status: { ok: false, message: "Không đọc được trạng thái OpenCode Infinite." } };
+      return null;
     }
   }, []);
 
-  const { loading, refreshing, refresh, publish } = useProviderResource(readStatus, setState);
+  const applyStatus = useCallback(data => setState(infiniteView(data)), []);
+  const { loading, refreshing, refresh, publish } = useProviderResource(readStatus, applyStatus);
 
   const act = useCallback(async (action, extra = {}) => {
     setBusy(action === "mode" ? `mode:${extra.mode}` : action);
@@ -35,59 +46,40 @@ export default function OpencodeInfiniteCard() {
       const data = await res.json();
       if (data?.status) publish(data);
       else if (res.status === 429 || res.status === 409) await refresh();
-      const ok = res.ok && data.ok !== false;
-      const detail = data?.result?.ip
-        ? `Exit IP: ${data.result.ip}`
-        : data?.result?.message || data?.error || (ok ? "Done" : "Failed");
-      setNotice({ ok, text: detail });
-    } catch (e) {
-      setNotice({ ok: false, text: e?.message || "Action failed" });
+      else publish(null);
+      setNotice(res.ok && data?.ok === true);
+    } catch {
+      publish(null);
+      setNotice(false);
     } finally {
       setBusy("");
     }
   }, [publish, refresh]);
 
-  const st = state?.status || {};
-  const circuit = state?.circuit || {};
-  const disabled = state?.enabled === false;
-  const healthy = !disabled && Boolean(state?.healthy);
-  const waiting = !disabled && Boolean(circuit.open);
-  const locked = waiting || !healthy || refreshing || !!busy;
-  useEffect(() => {
-    if (!waiting || !circuit.cooldownRemainingMs) return;
-    const timer = setTimeout(refresh, Math.min(circuit.cooldownRemainingMs + 100, 2147483647));
-    return () => clearTimeout(timer);
-  }, [waiting, circuit.cooldownRemainingMs, refresh]);
-  const activeMode = String(st.active || st.mode || "").toUpperCase();
+  const view = loading || refreshing || !state ? {
+    variant: "neutral", label: "Đang kiểm tra", message: "Đang đọc trạng thái OpenCode Infinite…",
+  } : state;
+  const { activeMode, retry } = view;
+  const locked = !view.ready || !!busy;
 
   return (
     <Card>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3 min-w-0">
-          <div className={`inline-flex items-center justify-center w-10 h-10 rounded-full ${disabled || loading ? "bg-surface-2 text-text-muted" : healthy ? "bg-green-500/10 text-green-500" : "bg-red-500/10 text-red-500"}`}>
+          <div aria-hidden="true" className="inline-flex shrink-0 items-center justify-center w-10 h-10 rounded-full bg-surface-2 text-text-muted">
             <span className="material-symbols-outlined text-[20px]">vpn_lock</span>
           </div>
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <p className="text-sm font-semibold">OpenCode Infinite</p>
-              {loading || refreshing ? (
-                <Badge variant="default" size="sm">Đang kiểm tra</Badge>
-              ) : disabled ? (
-                <Badge variant="neutral" size="sm">Đã tắt</Badge>
-              ) : waiting ? (
-                <Badge variant="warning" size="sm">Đang chờ</Badge>
-              ) : healthy ? (
-                <Badge variant="success" size="sm">Đang chạy</Badge>
-              ) : (
-                <Badge variant="error" size="sm">Mất kết nối</Badge>
-              )}
+              <Badge variant={view.variant} size="sm">{view.label}</Badge>
             </div>
-            <p role="status" className="text-xs text-text-muted break-words">
-              {loading ? "Đang đọc trạng thái…" : disabled ? "OpenCode Infinite đã tắt. OpenCode Free là dịch vụ riêng." : waiting
-                ? `Tạm ngừng gửi yêu cầu đến ${new Date(circuit.cooldownUntil).toLocaleString("vi-VN")}.`
-                : healthy ? "Dịch vụ phụ trợ đã phản hồi. Kiểm tra từng mô hình trong thẻ Mô hình."
-                : (st.message || "Dịch vụ phụ trợ không phản hồi. Không tự chuyển sang gửi trực tiếp.")}
+            <p role="status" aria-atomic="true" className="text-xs text-text-muted break-words">
+              {view.message}
+              {retry && <> Có thể thử lại sớm nhất lúc <time dateTime={retry.iso}>{retry.local}</time>.</>}
+              {retry === null && " Chưa rõ thời điểm thử lại."}
             </p>
+            {retry && <RetryCountdown at={retry.at} refresh={refresh} />}
           </div>
         </div>
 
@@ -110,19 +102,17 @@ export default function OpencodeInfiniteCard() {
         </div>
       </div>
 
-      <div className="mt-3 flex flex-wrap items-center gap-4 border-t border-border pt-3 text-xs text-text-muted">
-        <span>Gate: <code className="font-mono text-text-main">{state?.gateUrl || "—"}</code></span>
-        <span>Control: <code className="font-mono text-text-main">{state?.controlUrl || "—"}</code></span>
-        <span>Circuit: <code className="font-mono text-text-main">{circuit.streak ?? 0}/{circuit.threshold ?? 6}</code></span>
-        <span>Burned: <code className="font-mono text-text-main">{st.burned ?? 0}</code></span>
-        {st.routes?.tor !== undefined && (
-          <span>Tor route: <code className="font-mono text-text-main">{st.routes.tor ? "ready" : "unavailable"}</code></span>
-        )}
-      </div>
+      {(view.limits || view.burned != null || view.tor != null) && (
+        <div className="mt-3 flex flex-wrap items-center gap-4 border-t border-border pt-3 text-xs text-text-muted">
+          {view.limits && <span>Số lần bị giới hạn liên tiếp: {view.limits}</span>}
+          {view.burned != null && <span>Đã loại: {view.burned}</span>}
+          {view.tor != null && <span>Tuyến Tor: {view.tor ? "khả dụng" : "không khả dụng"}</span>}
+        </div>
+      )}
 
-      {notice && (
-        <p role="status" className={`mt-2 text-xs ${notice.ok ? "text-green-500" : "text-red-500"}`}>
-          {notice.text}
+      {notice !== null && (
+        <p role="status" className={`mt-2 text-xs ${notice ? "text-green-500" : "text-red-500"}`}>
+          {notice ? "Đã hoàn tất thao tác." : "Không thể hoàn tất thao tác. Hãy kiểm tra lại trạng thái."}
         </p>
       )}
     </Card>

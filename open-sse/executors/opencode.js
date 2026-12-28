@@ -44,18 +44,66 @@ const OPENCODE_OVERLOAD_BASE_MS = 800;
 const OPENCODE_OVERLOAD_MAX_MS = 4000;
 const OPENCODE_OVERLOAD_RE = /overloaded/i;
 
+const OPENCODE_QUOTA_RE = /quota|(?:rate|usage)[\s_-]*limit|too many requests/i;
+
+function retryVetoed(response) {
+  return response.headers?.has?.("retry-after") || response.headers?.get?.("x-should-retry")?.toLowerCase() === "false";
+}
+
+function abortError() {
+  return new DOMException("The operation was aborted.", "AbortError");
+}
+
+function checkAbort(signal, response) {
+  if (!signal?.aborted) return;
+  response?.body?.cancel().catch(() => {});
+  throw abortError();
+}
+
+// Health probes and BaseExecutor's retry waits may outlive a disconnected caller.
+async function untilAbort(signal, run) {
+  if (!signal) return run();
+  checkAbort(signal);
+  const { promise, reject } = Promise.withResolvers();
+  const onAbort = () => reject(abortError());
+  signal.addEventListener("abort", onAbort, { once: true });
+  try {
+    return await Promise.race([run(), promise]);
+  } finally {
+    signal.removeEventListener("abort", onAbort);
+  }
+}
+
 // Only retry an explicit temporary overload. Never change route or identity
 // on quota errors, and leave Retry-After and the original body for the client.
-async function classifyRejection(response) {
+async function classifyRejection(response, signal) {
   if (response?.status !== 429) return null;
-  if (response.headers?.has?.("retry-after")) return "limit";
+  if (retryVetoed(response)) return "limit";
   try {
-    const text = await response.clone().text();
-    if (isOpencodeInfiniteLimitText(text)) return "limit";
+    const copy = response.clone();
+    // Abort the clone as well as the original if the error body stalls.
+    const text = signal && copy.body
+      ? await new Response(copy.body.pipeThrough(new TransformStream(), { signal })).text()
+      : await copy.text();
+    if (isOpencodeInfiniteLimitText(text) || OPENCODE_QUOTA_RE.test(text)) return "limit";
     return OPENCODE_OVERLOAD_RE.test(text) ? "overload" : "limit";
   } catch {
     return "limit";
   }
+}
+
+function recordLimit(result) {
+  const { response } = result;
+  const now = Date.now();
+  const retryAfter = response.headers.get("retry-after");
+  const limit = recordOpencodeInfiniteLimit(now, retryAfter);
+  // The triggering request should see the same cooldown as the next one.
+  if (retryAfter !== null || !limit?.tripped || limit.cooldownUntil <= now) return result;
+  if (response.bodyUsed || response.body?.locked) return result;
+  const headers = new Headers(response.headers);
+  headers.set("Retry-After", String(Math.ceil((limit.cooldownUntil - now) / 1000)));
+  const { status, statusText } = response;
+  return { ...result, response: new Response(response.body, { status, statusText, headers }) };
 }
 
 function sleep(ms, signal) {
@@ -483,10 +531,14 @@ export class OpenCodeExecutor extends BaseExecutor {
       const circuit = opencodeInfiniteCircuitStatus();
       return circuit.open ? blocked(429, "OpenCode Infinite: cooldown active", Math.ceil(circuit.cooldownRemainingMs / 1000)) : null;
     };
+    const infiniteSignal = useInfinite ? args.signal : null;
     if (useInfinite) {
+      checkAbort(infiniteSignal);
       const wait = cooldown();
       if (wait) return wait;
-      if (!await opencodeInfiniteHealthy()) return blocked(503, "OpenCode Infinite: sidecar unavailable; request not sent directly");
+      const healthy = await untilAbort(infiniteSignal, opencodeInfiniteHealthy);
+      checkAbort(infiniteSignal);
+      if (!healthy) return blocked(503, "OpenCode Infinite: sidecar unavailable; request not sent directly");
       args.log?.info?.("PROXY", "OPENCODE | OpenCode Infinite");
     }
     const effectiveProxyOptions = useInfinite
@@ -500,20 +552,29 @@ export class OpenCodeExecutor extends BaseExecutor {
     }, { signal: options.signal, proxyUrl });
     // wreq-js tunnels the proxy itself; adapters that cannot must stay on undici.
     directFetch.proxyCapable = true;
-    const run = () => super.execute({ ...args, credentials, proxyOptions: effectiveProxyOptions, directFetch });
+    // The executor is shared. Keep these guards local to this call, including
+    // BaseExecutor's internal retries after network errors and 5xx responses.
+    const request = Object.create(this);
+    let local;
+    request.beforeUpstreamFetch = () => {
+      checkAbort(args.signal);
+      local = cooldown();
+      return local?.response;
+    };
+    request.beforeUpstreamRetry = response => {
+      checkAbort(args.signal, response);
+      return response.status !== 429 && !retryVetoed(response);
+    };
+    const run = () => super.execute.call(request, { ...args, credentials, proxyOptions: effectiveProxyOptions, directFetch });
 
     for (let attempt = 1; ; attempt++) {
-      const wait = cooldown();
-      if (wait) return wait;
-      const result = await run();
-      if (result?.response?.ok && useInfinite) {
-        recordOpencodeInfiniteSuccess();
-      }
-      const rejection = await classifyRejection(result?.response);
-      if (rejection === "limit") {
-        if (useInfinite) recordOpencodeInfiniteLimit(Date.now(), result.response.headers.get("retry-after"));
-        return result;
-      }
+      const result = await untilAbort(infiniteSignal, run);
+      if (local) return local; // Never count a local cooldown as another upstream failure.
+      const response = result?.response;
+      const rejection = await classifyRejection(response, infiniteSignal);
+      checkAbort(infiniteSignal, response);
+      if (response?.ok && useInfinite) recordOpencodeInfiniteSuccess();
+      if (rejection === "limit") return useInfinite ? recordLimit(result) : result;
       // A disconnected client should not keep the retry loop (and the free lane)
       // busy for another ~20 s.
       if (rejection !== "overload" || attempt >= OPENCODE_OVERLOAD_ATTEMPTS || args.signal?.aborted) {
@@ -525,7 +586,7 @@ export class OpenCodeExecutor extends BaseExecutor {
       const backoff = Math.min(OPENCODE_OVERLOAD_BASE_MS * attempt, OPENCODE_OVERLOAD_MAX_MS);
       await sleep(backoff + Math.random() * 250, args.signal);
       // Aborted mid-backoff: surface it the way a disconnect during the fetch does.
-      if (args.signal?.aborted) throw new DOMException("The operation was aborted.", "AbortError");
+      checkAbort(args.signal);
     }
   }
 
