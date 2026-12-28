@@ -14,3 +14,9 @@ export function parseRuler(value) {
   if (value.enabled && !value.text.trim()) return { error: "Nhập quy tắc trước khi bật Ruler." };
   return { config: { enabled: value.enabled, text: value.text } };
 }
+
+// Only missing settings default to an empty Ruler; malformed stored rules must not match.
+export function matchesRulerSnapshot(stored, expected) {
+  const { config } = parseRuler(stored === undefined ? emptyRuler() : stored);
+  return !!config && config.enabled === expected.enabled && config.text === expected.text;
+}

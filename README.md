@@ -1,4 +1,4 @@
-# Vela 1.0.7
+# Vela 1.0.8
 
 ## English
 
@@ -16,7 +16,9 @@ Mỗi nhà cung cấp tự quy định hạn mức miễn phí. Một số nơi 
 
 ## Ruler và kết nối
 
-- Vào **Ruler**, soạn hoặc nhập Markdown, bật **Bật Ruler** rồi **Lưu quy tắc**. Mặc định tắt. Khi bật, Vela gắn nội dung vào từng yêu cầu chat, kể cả khi dùng hồ sơ, kỹ năng, bí danh hoặc chuyển mô hình trong nhóm. Nếu không gắn được chỉ dẫn, Vela trả lỗi trước khi gửi. Tắt rồi lưu để giữ bản nháp. Ruler khác với ghi chú dùng lại trong Hồ sơ trợ lý.
+- Vào **Ruler**, soạn hoặc nhập Markdown rồi chọn **Xem trước quy tắc** để đọc văn bản ngay trên máy. Chọn **Bật Ruler khi lưu** rồi **Lưu quy tắc**. Mặc định tắt. Chỉ bản đã lưu mới áp dụng từ lượt chat tiếp theo. Tắt rồi lưu để giữ nội dung mà không gửi.
+- Nếu thẻ khác đã lưu trước, chọn **Tải bản mới để so sánh**. Bản nháp vẫn còn trên trang. **Bỏ thay đổi** để dùng bản đã lưu hoặc lưu và xác nhận thay thế bản mới nhất. Không đóng thẻ nếu muốn giữ nội dung chưa lưu.
+- Khi bật, Vela gắn quy tắc vào từng yêu cầu chat, kể cả khi dùng hồ sơ, kỹ năng, bí danh hoặc chuyển mô hình trong nhóm. Nếu không gắn được chỉ dẫn, Vela trả lỗi trước khi gửi. Ruler khác với ghi chú dùng lại trong Hồ sơ trợ lý.
 - Quy tắc được gửi cho nhà cung cấp. Không nhập khóa hay mật khẩu. Đây là chỉ dẫn cho mô hình, không phải cơ chế bảo đảm câu trả lời tuân thủ. Không áp dụng cho embedding hoặc các API tạo tệp đa phương tiện riêng.
 - **Kết nối AI → OpenCode Free → Kết nối → OpenCode Infinite**: tìm “OpenCode Inf” để mở thẻ dịch vụ phụ trợ. Nếu thấy **Chưa cấu hình**, **Đã tắt** hoặc **Ngoại tuyến**, kiểm tra dịch vụ rồi chọn **Kiểm tra lại**. Gói Vela không cài kèm dịch vụ này. Khi đã chọn Infinite, Vela không tự chuyển sang gửi trực tiếp nếu mất kết nối.
 - **Đang chờ**: xem thời điểm thử lại sớm nhất và đồng hồ đếm ngược. Khi hết giờ, thẻ chỉ cập nhật trạng thái, không tự gửi lại câu hỏi. **Đã kết nối** không bảo đảm từng mô hình còn hạn mức.

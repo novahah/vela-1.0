@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getSettings, updateSettings } from "@/lib/localDb";
+import { updateSettingsWithRulerGuard } from "@/lib/db/repos/settingsRepo.js";
 import { parseRuler } from "@/lib/ruler.js";
 import { parseAgentProfiles } from "@/lib/agentProfiles.js";
 import { applyOutboundProxyEnv } from "@/lib/network/outboundProxy";
@@ -72,6 +73,11 @@ export async function PATCH(request) {
         return NextResponse.json({ error: "Tùy chọn tiết kiệm token không hợp lệ" }, { status: 400 });
       }
     }
+    const { expectedRuler } = body;
+    delete body.expectedRuler;
+    if (expectedRuler !== undefined && (body.ruler === undefined || parseRuler(expectedRuler).error)) {
+      return NextResponse.json({ error: "Bản Ruler dùng để đối chiếu không hợp lệ." }, { status: 400 });
+    }
     if (body.ruler !== undefined) {
       const { config, error } = parseRuler(body.ruler);
       if (error) return NextResponse.json({ error }, { status: 400 });
@@ -135,7 +141,13 @@ export async function PATCH(request) {
       }
     }
 
-    const settings = await updateSettings(body);
+    const settings = expectedRuler === undefined
+      ? await updateSettings(body)
+      : await updateSettingsWithRulerGuard(body, expectedRuler);
+    if (settings === null) {
+      return NextResponse.json({ error: "Ruler đã thay đổi. Hãy tải lại trước khi lưu." },
+        { status: 409, headers: SETTINGS_RESPONSE_HEADERS });
+    }
 
     // Apply outbound proxy settings immediately (no restart required)
     if (

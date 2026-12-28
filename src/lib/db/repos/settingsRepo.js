@@ -1,4 +1,4 @@
-import { emptyRuler } from "@/lib/ruler.js";
+import { emptyRuler, matchesRulerSnapshot } from "@/lib/ruler.js";
 import { getAdapter } from "../driver.js";
 import { parseJson, stringifyJson } from "../helpers/jsonCol.js";
 import { emptyAgentProfiles, parseAgentProfiles } from "../../agentProfiles.js";
@@ -131,13 +131,19 @@ export async function getSettings() {
   return mergeWithDefaults(raw);
 }
 
-// Atomic read-merge-write inside transaction (prevents losing concurrent updates)
 export async function updateSettings(updates) {
+  return updateSettingsWithRulerGuard(updates);
+}
+
+// Compare the optional snapshot in the same transaction as the merge. A conflict
+// returns null and skips the entire patch, including any unrelated settings.
+export async function updateSettingsWithRulerGuard(updates, expectedRuler) {
   const db = await getAdapter();
-  let next;
+  let next = null;
   db.transaction(function () {
     const row = db.get(`SELECT data FROM settings WHERE id = 1`);
     const current = row ? parseJson(row.data, {}) : {};
+    if (expectedRuler !== undefined && !matchesRulerSnapshot(current.ruler, expectedRuler)) return;
     next = { ...current, ...updates };
     // Legacy clients edit only the active preset's system text, never its pairs.
     if (typeof updates.customPrompt === "string" && !updates.customPromptConfig) {
@@ -152,7 +158,7 @@ export async function updateSettings(updates) {
       [stringifyJson(next)],
     );
   });
-  return mergeWithDefaults(next);
+  return next === null ? null : mergeWithDefaults(next);
 }
 
 export async function isCloudEnabled() {

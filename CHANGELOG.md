@@ -1,3 +1,9 @@
+# Vela 1.0.8
+
+- Ruler phân biệt bản đang áp dụng với bản nháp. Xem trước nội dung dưới dạng văn bản trên máy. Nhắc khi bỏ thay đổi chưa lưu.
+- Nếu hai thẻ cùng sửa Ruler, giữ bản nháp ở thẻ lưu sau để người dùng so sánh trước khi ghi đè. Ứng dụng cũ vẫn có thể lưu mà không gửi điều kiện so sánh.
+- Kiểm tra chỉ dẫn theo từng định dạng chat, kể cả Responses Lite. Không coi đoạn trích trong lời người dùng là quy tắc đã gắn. Dừng gửi nếu không thể thêm quy tắc vào đúng trường.
+
 # Vela 1.0.7
 
 - Kiểm tra API tương thích và OpenCode Free không còn báo thành công khi danh mục trống hoặc phản hồi thử mô hình sai định dạng. Phân biệt hết thời gian chờ với lỗi kết nối.
