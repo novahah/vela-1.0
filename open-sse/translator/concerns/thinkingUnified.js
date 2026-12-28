@@ -3,6 +3,9 @@
 // never hardcoded per-model here. See .docs/thinking/plan.md MATRIX VI-A.
 
 import { getCapabilitiesForModel } from "../../providers/capabilities.js";
+import { isDeepSeekModel } from "../../providers/models/helpers.js";
+import { FORMATS } from "../formats.js";
+import { RESPONSES_ITEM } from "../schema/blocks.js";
 import { getThinkingLevels } from "../../providers/thinkingLevels.js";
 import { CODEX_PERSISTENT } from "../../providers/registry/codex.js";
 import { PROVIDERS } from "../../providers/index.js";
@@ -490,6 +493,12 @@ export function applyThinking(targetFormat, model, body, provider = null, intent
   if (override?.level === CODEX_PERSISTENT.level && !supportedLevels?.includes(override.level)) {
     cfg = intent || extractThinking(body);
     if (!cfg) return body;
+  }
+  // OpenCode Go infers DeepSeek replay from history when effort is omitted.
+  // Remove prior summaries on explicit opt-out before stripping the flag.
+  if (cfg.mode === "none" && targetFormat === FORMATS.OPENAI_RESPONSES &&
+      provider === "opencode-go" && isDeepSeekModel(cleanModel) && Array.isArray(body.input)) {
+    body.input = body.input.filter(item => item?.type !== RESPONSES_ITEM.REASONING);
   }
   const fmt = resolveFormat(targetFormat, cleanModel, provider);
   // Anthropic's `display` (summarized | omitted) decides whether thinking text
