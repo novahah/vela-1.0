@@ -105,6 +105,45 @@ describe("OpenCodeExecutor overload retry", () => {
     expect(result.response.status).toBe(429);
   });
 
+  it("propagates Retry-After instead of retrying before the requested time", async () => {
+    const failure = upstream(429, OVERLOAD);
+    failure.response.headers.set("retry-after", "120");
+    baseExecuteMock.mockResolvedValue(failure);
+    const result = await run(new OpenCodeExecutor());
+    expect(baseExecuteMock).toHaveBeenCalledTimes(1);
+    expect(result.response.headers.get("retry-after")).toBe("120");
+    expect(await result.response.text()).toBe(OVERLOAD);
+  });
+
+  it("prioritizes a quota error over incidental overload text", async () => {
+    const body = JSON.stringify({ error: { type: "FreeUsageLimitError", message: "Quota exhausted; overloaded" } });
+    baseExecuteMock.mockResolvedValue(upstream(429, body));
+    const result = await run(new OpenCodeExecutor());
+    expect(baseExecuteMock).toHaveBeenCalledTimes(1);
+    expect(await result.response.text()).toBe(body);
+  });
+
+  it("does not request a route change or retry when the sidecar is available and quota is exhausted", async () => {
+    const sidecar = await import("../../open-sse/services/opencodeInfinite.js");
+    const spies = [
+      vi.spyOn(sidecar, "opencodeInfiniteEnabled").mockReturnValue(true),
+      vi.spyOn(sidecar, "opencodeInfiniteGateUrl").mockReturnValue("http://localhost:12345"),
+      vi.spyOn(sidecar, "opencodeInfiniteHealthy").mockResolvedValue(true),
+    ];
+    const record = vi.spyOn(sidecar, "recordOpencodeInfiniteLimit").mockReturnValue({ tripped: false });
+    const rotate = vi.spyOn(sidecar, "opencodeInfiniteRotate").mockRejectedValue(new Error("Unexpected rotation"));
+    try {
+      baseExecuteMock.mockResolvedValue(upstream(429, FREE_USAGE));
+      const result = await run(new OpenCodeExecutor());
+      expect(await result.response.text()).toBe(FREE_USAGE);
+      expect(baseExecuteMock).toHaveBeenCalledTimes(1);
+      expect(record).toHaveBeenCalledTimes(1);
+      expect(rotate).not.toHaveBeenCalled();
+    } finally {
+      for (const spy of [...spies, record, rotate]) spy.mockRestore();
+    }
+  });
+
   it("does not retry other upstream failures", async () => {
     baseExecuteMock.mockResolvedValue(upstream(500, '{"error":"boom"}'));
 
@@ -152,10 +191,8 @@ describe("OpenCodeExecutor overload retry", () => {
   });
 });
 
-// #5559: a minted session that upstream has spent or flagged used to be reused
-// until restart. A non-transient rejection must drop it so the next request
-// re-mints, while overload retries keep the same session.
-describe("OpenCodeExecutor session invalidation", () => {
+// A quota or access denial is not a request to change identity.
+describe("OpenCodeExecutor session stability", () => {
   const sessionOf = (call) => call[0].credentials._opencodeSession;
   // Unique identity per test so the module-level session cache does not leak.
   let creds;
@@ -186,7 +223,7 @@ describe("OpenCodeExecutor session invalidation", () => {
   it.each([
     ["429 FreeUsageLimitError", 429, FREE_USAGE],
     ["403 FreeTierError", 403, '{"type":"error","error":{"type":"FreeTierError"}}'],
-  ])("drops the session after %s so the next request re-mints", async (_label, status, body) => {
+  ])("preserves the session and propagates %s", async (_label, status, body) => {
     baseExecuteMock
       .mockResolvedValueOnce(upstream(status, body))
       .mockResolvedValueOnce(upstream(200, "data: ok\n\n"));
@@ -198,7 +235,7 @@ describe("OpenCodeExecutor session invalidation", () => {
 
     const [a, b] = baseExecuteMock.mock.calls.map(sessionOf);
     expect(b).toMatch(/^ses_/);
-    expect(b).not.toBe(a);
+    expect(b).toBe(a);
   });
 
   it("keeps the session through overload retries", async () => {
@@ -215,7 +252,7 @@ describe("OpenCodeExecutor session invalidation", () => {
     expect(new Set(sessions).size).toBe(1);
   });
 
-  it("drops a translated per-conversation session too", async () => {
+  it("keeps a translated per-conversation session on a quota error", async () => {
     baseExecuteMock
       .mockResolvedValueOnce(upstream(429, FREE_USAGE))
       .mockResolvedValueOnce(upstream(200, "data: ok\n\n"));
@@ -236,7 +273,7 @@ describe("OpenCodeExecutor session invalidation", () => {
     await call(convo);
 
     const [a, b] = baseExecuteMock.mock.calls.map(sessionOf);
-    expect(b).not.toBe(a);
+    expect(b).toBe(a);
   });
 
   it("never touches a client-supplied native session", async () => {

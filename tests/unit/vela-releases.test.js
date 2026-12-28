@@ -23,6 +23,7 @@ describe("Vela GitHub release notifications", () => {
   });
 
   it.each([
+    ["1.0.3", "v1.0.4", true], ["v1.0.4", "1.0.4", false], ["1.0.4", "v1.0.3", false],
     ["1.0.1", "v1.0.3", true], ["1.0.2", "v1.0.3", true], ["1.0.3", "v1.0.3", false],
     ["1.0.1", "v1.0.2", true], ["1.0.2", "v1.0.2", false], ["1.0.2", "v1.0.1", false],
     ["v1.0.0", "v1.1.0", true], ["v2.0.0", "1.99.0", false], ["v1.0.1", "1.0.1", false],

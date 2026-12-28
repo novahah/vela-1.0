@@ -13,6 +13,8 @@ describe("Auto Skill query", () => {
   const reminder = user('The following is a <SYSTEM_MESSAGE> not actually sent by the user.\n<SYSTEM_MESSAGE>Review another PR</SYSTEM_MESSAGE>');
   it.each([
     { messages: [prior, envelope, reminder] },
+    { messages: [envelope, user("<USER_SETTINGS_CHANGE>Changed model</USER_SETTINGS_CHANGE>"), reminder] },
+    { input: [envelope, user("<system-reminder>first</system-reminder>\n<ADDITIONAL_METADATA>second</ADDITIONAL_METADATA>")] },
     { input: [envelope, user([{ type: "input_text", text: "<system-reminder>noise</system-reminder>" }])] },
     { request: { contents: [{ parts: [{ text: envelope.content }] }, { parts: [{ text: reminder.content }] }] } },
     { input: text + "<ADDITIONAL_METADATA>debug noise</ADDITIONAL_METADATA>" },
@@ -32,6 +34,8 @@ describe("Auto Skill query", () => {
     { messages: [prior, { role: "system", content: "instructions" }, user(text)], tools: [{ description: "noise" }] },
     { messages: [prior, user([{ type: "text", text }, { type: "image_url", text: "image" }])] },
     { input: text, instructions: "noise" },
+    { messages: [envelope, user(`<system-reminder>before</system-reminder>${text}<system-reminder>after</system-reminder>`)] },
+    { messages: [user(`${text}\n<USER_SETTINGS_CHANGE>noise</USER_SETTINGS_CHANGE>`)] },
     { input: [prior, { type: "message", ...user([{ type: "input_text", text }, { type: "output_text", text: "assistant" }]) }] },
     { system: "noise", messages: [user([{ type: "tool_result", text: "noise", content: "noise" }, { type: "text", text }])] },
     { contents: [{ parts: [{ thought: true, text: "noise" }, { text }, { functionResponse: { name: "tool" } }] }] },
@@ -56,6 +60,8 @@ describe("Auto Skill query", () => {
     { input: [prior, user("  ")] },
     { input: `<system-reminder>${text}</system-reminder>` },
     { input: `<SYSTEM_MESSAGE>${text}</SYSTEM_MESSAGE>` },
+    { input: `<USER_SETTINGS_CHANGE>${text}</USER_SETTINGS_CHANGE>` },
+    { messages: [envelope, user("<system-reminder>before</system-reminder>\n<turn_aborted>stop</turn_aborted>\n<system-reminder>after</system-reminder>")] },
     { input: `<RULE[/AGENTS.md]>${text}</RULE>` },
     { input: `Instructions from: /work/GEMINI.md\n${text}` },
     { contents: [{ role: "model", parts: [{ text }] }] },

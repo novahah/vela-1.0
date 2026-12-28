@@ -13,7 +13,9 @@ export default function OpencodeInfiniteCard() {
   const readStatus = useCallback(async () => {
     try {
       const res = await fetch("/api/providers/opencode/infinite", { cache: "no-store" });
-      return await res.json();
+      const data = await res.json();
+      if (!res.ok) return { healthy: false, status: { ok: false, message: data?.error || `HTTP ${res.status}` } };
+      return data;
     } catch {
       return { healthy: false, status: { ok: false, message: "Request failed" } };
     }
@@ -31,7 +33,7 @@ export default function OpencodeInfiniteCard() {
         body: JSON.stringify({ action, ...extra }),
       });
       const data = await res.json();
-      publish(data);
+      if (data?.status) publish(data);
       const ok = res.ok && data.ok !== false;
       const detail = data?.result?.ip
         ? `Exit IP: ${data.result.ip}`
@@ -46,32 +48,35 @@ export default function OpencodeInfiniteCard() {
 
   const st = state?.status || {};
   const circuit = state?.circuit || {};
-  const healthy = Boolean(state?.healthy);
+  const disabled = state?.enabled === false;
+  const healthy = !disabled && Boolean(state?.healthy);
   const activeMode = String(st.active || st.mode || "").toUpperCase();
 
   return (
     <Card>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3 min-w-0">
-          <div className={`inline-flex items-center justify-center w-10 h-10 rounded-full ${healthy ? "bg-green-500/10 text-green-500" : "bg-red-500/10 text-red-500"}`}>
+          <div className={`inline-flex items-center justify-center w-10 h-10 rounded-full ${disabled || loading ? "bg-surface-2 text-text-muted" : healthy ? "bg-green-500/10 text-green-500" : "bg-red-500/10 text-red-500"}`}>
             <span className="material-symbols-outlined text-[20px]">vpn_lock</span>
           </div>
           <div className="min-w-0">
             <div className="flex items-center gap-2">
               <p className="text-sm font-semibold">OpenCode Infinite</p>
               {loading || refreshing ? (
-                <Badge variant="default" size="sm">Checking</Badge>
+                <Badge variant="default" size="sm">Đang kiểm tra</Badge>
+              ) : disabled ? (
+                <Badge variant="neutral" size="sm">Đã tắt</Badge>
               ) : healthy ? (
-                <Badge variant="success" size="sm">Running</Badge>
+                <Badge variant="success" size="sm">Đang chạy</Badge>
               ) : (
-                <Badge variant="error" size="sm">Offline</Badge>
+                <Badge variant="error" size="sm">Mất kết nối</Badge>
               )}
-              {circuit.open && (
+              {!disabled && circuit.open && (
                 <Badge variant="warning" size="sm">Cooldown</Badge>
               )}
             </div>
             <p className="text-xs text-text-muted truncate">
-              {healthy
+              {loading ? "Đang đọc trạng thái…" : disabled ? "OpenCode Infinite đã tắt. OpenCode Free là dịch vụ riêng." : healthy
                 ? `${activeMode || "ACTIVE"} · ${st.ip || "no IP"} · ${state?.gateUrl || "http://127.0.0.1:18120"}`
                 : (st.message || "Sidecar not reachable on 127.0.0.1:18130")}
             </p>
@@ -91,7 +96,7 @@ export default function OpencodeInfiniteCard() {
           <Button size="sm" variant={activeMode === "TOR" ? "primary" : "secondary"} disabled={!healthy || !!busy} onClick={() => act("mode", { mode: "TOR" })}>
             {busy === "mode:TOR" ? "..." : "TOR"}
           </Button>
-          <Button size="sm" variant="secondary" icon="restart_alt" disabled={!!busy} onClick={() => act("reset-circuit")}>
+          <Button size="sm" variant="secondary" icon="restart_alt" disabled={disabled || loading || !!busy} onClick={() => act("reset-circuit")}>
             Reset Circuit
           </Button>
         </div>

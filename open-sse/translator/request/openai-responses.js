@@ -110,7 +110,6 @@ export function openaiResponsesToOpenAIRequest(model, body, stream, credentials)
 
   // Group items by conversation turn
   let currentAssistantMsg = null;
-  let pendingToolResults = [];
   let pendingReasoning = "";
   let pendingReasoningEncrypted = "";
   const customToolNames = new Set();
@@ -157,13 +156,6 @@ export function openaiResponsesToOpenAIRequest(model, body, stream, credentials)
       if (currentAssistantMsg) {
         result.messages.push(currentAssistantMsg);
         currentAssistantMsg = null;
-      }
-      // Flush pending tool results
-      if (pendingToolResults.length > 0) {
-        for (const tr of pendingToolResults) {
-          result.messages.push(tr);
-        }
-        pendingToolResults = [];
       }
 
       // Convert content: input_text → text, output_text → text, input_image → image_url
@@ -222,18 +214,14 @@ export function openaiResponsesToOpenAIRequest(model, body, stream, credentials)
       });
     }
     else if (itemType === RESPONSES_ITEM.FUNCTION_CALL_OUTPUT || itemType === RESPONSES_ITEM.CUSTOM_TOOL_CALL_OUTPUT) {
+      // A tool result closes the previous turn, even if its call was rejected.
+      pendingReasoning = "";
+      pendingReasoningEncrypted = "";
       if (skippedCalls.delete(item.call_id)) continue;
       // Flush assistant message first if exists
       if (currentAssistantMsg) {
         result.messages.push(currentAssistantMsg);
         currentAssistantMsg = null;
-      }
-      // Flush any pending tool results first
-      if (pendingToolResults.length > 0) {
-        for (const tr of pendingToolResults) {
-          result.messages.push(tr);
-        }
-        pendingToolResults = [];
       }
       // Add tool result immediately
       result.messages.push({
@@ -260,11 +248,6 @@ export function openaiResponsesToOpenAIRequest(model, body, stream, credentials)
   // Flush remaining
   if (currentAssistantMsg) {
     result.messages.push(currentAssistantMsg);
-  }
-  if (pendingToolResults.length > 0) {
-    for (const tr of pendingToolResults) {
-      result.messages.push(tr);
-    }
   }
 
   // Convert tools format.
@@ -431,19 +414,15 @@ export function openaiToOpenAIResponsesRequest(model, body, stream, credentials)
     store: false
   };
 
-  // Extract system message as instructions
-  let hasSystemMessage = false;
+  const instructions = [];
+  const skippedCalls = new Set();
   const messages = body.messages || [];
 
   for (const msg of messages) {
     if (msg.role === ROLE.SYSTEM || msg.role === ROLE.DEVELOPER) {
-      // Use the first instruction-bearing message as instructions.
-      // OpenAI recommends role="developer" for GPT-5/Codex as the system-level prompt.
-      if (!hasSystemMessage) {
-        result.instructions = extractInstructionsText(msg.content);
-        hasSystemMessage = true;
-      }
-      continue; // Skip instruction messages in input
+      const text = extractInstructionsText(msg.content);
+      if (text.trim()) instructions.push(text);
+      continue;
     }
 
     // Convert user/assistant messages to input items
@@ -498,7 +477,11 @@ export function openaiToOpenAIResponsesRequest(model, body, stream, credentials)
       for (const tc of msg.tool_calls) {
         // Skip nameless calls — strict Responses upstreams reject them (#444)
         const name = typeof tc.function?.name === "string" ? tc.function.name.trim() : "";
-        if (!name) continue;
+        if (!name) {
+          if (tc.id) skippedCalls.add(tc.id);
+          continue;
+        }
+        skippedCalls.delete(tc.id);
         result.input.push({
           type: RESPONSES_ITEM.FUNCTION_CALL,
           call_id: clampResponsesCallId(tc.id),
@@ -510,6 +493,7 @@ export function openaiToOpenAIResponsesRequest(model, body, stream, credentials)
 
     // Convert tool results - output must be a string for Responses API
     if (msg.role === ROLE.TOOL) {
+      if (skippedCalls.delete(msg.tool_call_id)) continue;
       result.input.push({
         type: RESPONSES_ITEM.FUNCTION_CALL_OUTPUT,
         call_id: clampResponsesCallId(msg.tool_call_id),
@@ -518,10 +502,7 @@ export function openaiToOpenAIResponsesRequest(model, body, stream, credentials)
     }
   }
 
-  // If no system message, leave instructions empty (will be filled by executor)
-  if (!hasSystemMessage) {
-    result.instructions = "";
-  }
+  result.instructions = instructions.join("\n\n");
 
   // Convert tools format
   if (body.tools && Array.isArray(body.tools)) {
@@ -541,6 +522,19 @@ export function openaiToOpenAIResponsesRequest(model, body, stream, credentials)
       return tool;
     }).filter(Boolean);
   }
+
+  // Chat nests the chosen function under .function; Responses expects its name directly.
+  const choice = body.tool_choice;
+  if (choice === "none" || (result.tools?.length && (choice === "auto" || choice === "required"))) {
+    result.tool_choice = choice;
+  } else if (choice?.type === OPENAI_BLOCK.FUNCTION) {
+    const requested = choice.function?.name ?? choice.name;
+    const name = validName(requested) && requested.trim().slice(0, MAX_TOOL_NAME_LEN);
+    if (name && result.tools?.some(t => t.type === RESPONSES_TOOL.FUNCTION && t.name === name)) {
+      result.tool_choice = { type: RESPONSES_TOOL.FUNCTION, name };
+    }
+  }
+  if (typeof body.parallel_tool_calls === "boolean") result.parallel_tool_calls = body.parallel_tool_calls;
 
   // Pass through other relevant fields
   if (body.temperature !== undefined) result.temperature = body.temperature;

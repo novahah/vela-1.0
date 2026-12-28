@@ -10,24 +10,27 @@ import {
   opencodeInfiniteCircuitStatus,
   opencodeInfiniteResetCircuit,
   resetOpencodeInfiniteHealthCache,
+  resetOpencodeInfiniteCircuitCache,
 } from "open-sse/services/opencodeInfinite.js";
 
 export const dynamic = "force-dynamic";
 
 async function snapshot() {
   resetOpencodeInfiniteHealthCache();
+  // The dashboard and the request handler can run in separate workers.
+  resetOpencodeInfiniteCircuitCache();
   const enabled = opencodeInfiniteEnabled();
   const gateUrl = opencodeInfiniteGateUrl();
   const controlUrl = opencodeInfiniteControlUrl();
-  const status = enabled ? await opencodeInfiniteStatus() : null;
-  const healthy = !!(enabled && gateUrl && status && status.ok !== false && (status.mode || status.control));
+  const status = await opencodeInfiniteStatus();
+  const healthy = enabled && !!gateUrl && status.ok === true;
   return {
     enabled,
     healthy,
     gateUrl,
     controlUrl,
     circuit: opencodeInfiniteCircuitStatus(),
-    status: status && status.ok !== false
+    status: healthy
       ? {
           ok: true,
           mode: status.mode || null,
@@ -57,6 +60,9 @@ export async function GET() {
 
 export async function POST(request) {
   try {
+    if (!opencodeInfiniteEnabled()) {
+      return NextResponse.json({ ok: false, error: "OpenCode Infinite disabled" }, { status: 409 });
+    }
     const body = await request.json().catch(() => ({}));
     const action = String(body?.action || "").trim();
 

@@ -7,7 +7,7 @@ const CACHE_TTL_MS = 5000;
 
 let cache = { value: null, expiresAt: 0 };
 
-function invalidate() {
+export function invalidatePricingCache() {
   cache = { value: null, expiresAt: 0 };
 }
 
@@ -82,7 +82,7 @@ export async function updatePricing(pricingData) {
       );
     }
   });
-  invalidate();
+  invalidatePricingCache();
   return await getUserPricing();
 }
 
@@ -106,12 +106,12 @@ export async function resetPricing(provider, model) {
       );
     }
   });
-  invalidate();
+  invalidatePricingCache();
   return await getUserPricing();
 }
 
 export async function resetAllPricing() {
   await pricingKv.clear();
-  invalidate();
+  invalidatePricingCache();
   return {};
 }

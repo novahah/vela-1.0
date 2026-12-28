@@ -1,11 +1,18 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import { Card, Button, Toggle, Input } from "@/shared/components";
 import Modal, { ConfirmModal } from "@/shared/components/Modal";
 import { useTheme } from "@/shared/hooks/useTheme";
 import { cn } from "@/shared/utils/cn";
 import { APP_CONFIG } from "@/shared/constants/config";
+import { readConfigBackup } from "@/shared/utils/configBackup";
+
+async function fetchSettings(signal) {
+  const res = await fetch("/api/settings", { cache: "no-store", signal });
+  if (!res.ok) throw new Error("Could not load settings");
+  return res.json();
+}
 
 export default function ProfilePage() {
   const { theme, setTheme, isDark } = useTheme();
@@ -69,49 +76,43 @@ export default function ProfilePage() {
   const [proxyTestLoading, setProxyTestLoading] = useState(false);
 
   const [isRemoteHost, setIsRemoteHost] = useState(false);
-  useEffect(() => {
-    fetch("/api/settings")
-      .then((res) => res.json())
-      .then((data) => {
-        setIsRemoteHost(!["localhost", "127.0.0.1", "::1", "[::1]"].includes(window.location.hostname));
-        setSettings(data);
-        setOidcForm({
-          authMode: data?.authMode || "password",
-          oidcIssuerUrl: data?.oidcIssuerUrl || "",
-          oidcClientId: data?.oidcClientId || "",
-          oidcScopes: data?.oidcScopes || "openid profile email",
-          oidcLoginLabel: data?.oidcLoginLabel || "Sign in with OIDC",
-        });
-        setOidcClientSecret("");
-        setSsoTypeTab(data?.ssoType || "saml");
-        setSamlForm({
-          samlEntryPoint: data?.samlEntryPoint || "",
-          samlIssuer: data?.samlIssuer || "urn:vela:sp",
-          samlCert: data?.samlCert || "",
-          samlLoginLabel: data?.samlLoginLabel || "Sign in with SAML SSO",
-          samlAttributeEmail: data?.samlAttributeEmail || "email",
-          samlAttributeName: data?.samlAttributeName || "name",
-        });
-        if (
-          data?.authMode === "sso" ||
-          data?.authMode === "saml" ||
-          data?.authMode === "oidc" ||
-          data?.authMode === "both"
-        ) {
-          setOidcExpanded(true);
-        }
-        setProxyForm({
-          outboundProxyEnabled: data?.outboundProxyEnabled === true,
-          outboundProxyUrl: data?.outboundProxyUrl || "",
-          outboundNoProxy: data?.outboundNoProxy || "",
-        });
-        setLoading(false);
-      })
-      .catch((err) => {
-        console.error("Failed to fetch settings:", err);
-        setLoading(false);
-      });
+  const applySettings = useCallback((data) => {
+    setIsRemoteHost(!["localhost", "127.0.0.1", "::1", "[::1]"].includes(window.location.hostname));
+    setSettings(data);
+    setOidcForm({
+      authMode: data?.authMode || "password",
+      oidcIssuerUrl: data?.oidcIssuerUrl || "",
+      oidcClientId: data?.oidcClientId || "",
+      oidcScopes: data?.oidcScopes || "openid profile email",
+      oidcLoginLabel: data?.oidcLoginLabel || "Sign in with OIDC",
+    });
+    setOidcClientSecret("");
+    setSsoTypeTab(data?.ssoType || "saml");
+    setSamlForm({
+      samlEntryPoint: data?.samlEntryPoint || "",
+      samlIssuer: data?.samlIssuer || "urn:vela:sp",
+      samlCert: data?.samlCert || "",
+      samlLoginLabel: data?.samlLoginLabel || "Sign in with SAML SSO",
+      samlAttributeEmail: data?.samlAttributeEmail || "email",
+      samlAttributeName: data?.samlAttributeName || "name",
+    });
+    setOidcExpanded(["sso", "saml", "oidc", "both"].includes(data?.authMode));
+    setProxyForm({
+      outboundProxyEnabled: data?.outboundProxyEnabled === true,
+      outboundProxyUrl: data?.outboundProxyUrl || "",
+      outboundNoProxy: data?.outboundNoProxy || "",
+    });
   }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetchSettings(controller.signal).then(data => {
+      if (!controller.signal.aborted) applySettings(data);
+    }).catch(err => {
+      if (!controller.signal.aborted) console.error("Failed to fetch settings:", err);
+    }).finally(() => { if (!controller.signal.aborted) setLoading(false); });
+    return () => controller.abort();
+  }, [applySettings]);
 
   const updateOutboundProxy = async (e) => {
     e.preventDefault();
@@ -632,27 +633,17 @@ export default function ProfilePage() {
     }
   };
 
-  const reloadSettings = async () => {
-    try {
-      const res = await fetch("/api/settings");
-      if (!res.ok) return;
-      const data = await res.json();
-      setSettings(data);
-    } catch (err) {
-      console.error("Failed to reload settings:", err);
-    }
-  };
-
   const handleExportDatabase = async (password) => {
     setDbLoading(true);
     setDbStatus({ type: "", message: "" });
     try {
       const res = await fetch("/api/settings/database", {
+        cache: "no-store",
         headers: { "x-9r-password": password },
       });
       if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        throw new Error(data.error || "Failed to export database");
+        setDbStatus({ type: "error", message: res.status === 401 ? "Mật khẩu không đúng." : "Không tải được bản sao lưu." });
+        return;
       }
 
       const payload = await res.json();
@@ -666,60 +657,74 @@ export default function ProfilePage() {
       document.body.appendChild(anchor);
       anchor.click();
       document.body.removeChild(anchor);
-      URL.revokeObjectURL(url);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
 
-      setDbStatus({ type: "success", message: "Database backup downloaded" });
-    } catch (err) {
-      setDbStatus({ type: "error", message: err.message || "Failed to export database" });
+      setDbStatus({ type: "success", message: "Đã tải xuống bản sao lưu." });
+    } catch {
+      setDbStatus({ type: "error", message: "Không tải được bản sao lưu." });
     } finally {
       setDbLoading(false);
     }
   };
 
-  const handleImportDatabase = (event) => {
-    const file = event.target.files?.[0];
-    if (importFileRef.current) importFileRef.current.value = "";
-    if (!file) return;
-    pendingImportRef.current = file;
-    setDbStatus({ type: "", message: "" });
-    setDbAuth({ open: true, mode: "import", password: "" });
+  const closeBackupDialog = () => {
+    pendingImportRef.current = null;
+    setDbAuth({ open: false, mode: "", password: "" });
   };
 
-  const runImportDatabase = async (password) => {
-    const file = pendingImportRef.current;
-    if (!file) return;
+  const handleImportDatabase = async (event) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file || dbLoading) return;
+    setDbStatus({ type: "", message: "" });
     setDbLoading(true);
     try {
-      const raw = await file.text();
-      const payload = JSON.parse(raw);
+      const { payload, summary } = await readConfigBackup(file);
+      pendingImportRef.current = payload;
+      setDbAuth({ open: true, mode: "import", password: "", summary, filename: file.name });
+    } catch {
+      setDbStatus({ type: "error", message: "Tệp không phải bản sao lưu Vela hợp lệ. Cấu hình hiện tại chưa thay đổi." });
+    } finally {
+      setDbLoading(false);
+    }
+  };
 
+  const runImportDatabase = async (password, payload) => {
+    setDbLoading(true);
+    try {
       const res = await fetch("/api/settings/database", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ...payload, password }),
       });
 
-      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        throw new Error(data.error || "Failed to import database");
+        setDbStatus({ type: "error", message: res.status === 401
+          ? "Mật khẩu không đúng." : "Không thể khôi phục. Hãy kiểm tra bản sao lưu và các mục trùng lặp." });
+        return;
       }
-
-      await reloadSettings();
-      setDbStatus({ type: "success", message: "Database imported successfully" });
-    } catch (err) {
-      setDbStatus({ type: "error", message: err.message || "Invalid backup file" });
+      const data = await res.json();
+      if (data.success !== true) throw new Error();
+      try {
+        applySettings(await fetchSettings());
+        setDbStatus({ type: "success", message: "Đã khôi phục cấu hình." });
+      } catch {
+        setDbStatus({ type: "error", message: "Đã khôi phục. Hãy tải lại trang để cập nhật các biểu mẫu." });
+      }
+    } catch {
+      setDbStatus({ type: "error", message: "Chưa xác nhận được kết quả khôi phục. Hãy tải lại trang để kiểm tra." });
     } finally {
-      pendingImportRef.current = null;
       setDbLoading(false);
     }
   };
 
-  // Confirm password modal, then run export or import.
   const handleDbAuthConfirm = async () => {
     const { mode, password } = dbAuth;
-    setDbAuth({ open: false, mode: "", password: "" });
+    if (!password || dbLoading) return;
+    const payload = pendingImportRef.current;
+    closeBackupDialog();
     if (mode === "export") await handleExportDatabase(password);
-    else if (mode === "import") await runImportDatabase(password);
+    else if (mode === "import" && payload) await runImportDatabase(password, payload);
   };
 
   const observabilityEnabled = settings.enableObservability === true;
@@ -802,6 +807,7 @@ export default function ProfilePage() {
                 icon="download"
                 onClick={() => setDbAuth({ open: true, mode: "export", password: "" })}
                 loading={dbLoading}
+                disabled={loading}
                 className="w-full sm:w-auto"
               >
                 Download Backup
@@ -810,7 +816,7 @@ export default function ProfilePage() {
                 variant="outline"
                 icon="upload"
                 onClick={() => importFileRef.current?.click()}
-                disabled={dbLoading}
+                disabled={loading || dbLoading}
                 className="w-full sm:w-auto"
               >
                 Import Backup
@@ -824,7 +830,7 @@ export default function ProfilePage() {
               />
             </div>
             {dbStatus.message && (
-              <p className={`text-sm ${dbStatus.type === "error" ? "text-red-500" : "text-green-600 dark:text-green-400"}`}>
+              <p role={dbStatus.type === "error" ? "alert" : "status"} className={`text-sm ${dbStatus.type === "error" ? "text-red-500" : "text-green-600 dark:text-green-400"}`}>
                 {dbStatus.message}
               </p>
             )}
@@ -1646,29 +1652,38 @@ export default function ProfilePage() {
 
       <Modal
         isOpen={dbAuth.open}
-        onClose={() => setDbAuth({ open: false, mode: "", password: "" })}
-        title="Confirm Password"
+        onClose={closeBackupDialog}
+        title={dbAuth.mode === "import" ? "Khôi phục cấu hình" : "Tải xuống bản sao lưu"}
         size="sm"
         footer={
           <>
-            <Button variant="ghost" onClick={() => setDbAuth({ open: false, mode: "", password: "" })} disabled={dbLoading}>
-              Cancel
+            <Button variant="ghost" onClick={closeBackupDialog} disabled={dbLoading}>
+              Hủy
             </Button>
-            <Button variant="primary" onClick={handleDbAuthConfirm} loading={dbLoading} disabled={!dbAuth.password}>
-              Confirm
+            <Button variant={dbAuth.mode === "import" ? "danger" : "primary"} onClick={handleDbAuthConfirm} loading={dbLoading} disabled={!dbAuth.password}>
+              {dbAuth.mode === "import" ? "Khôi phục" : "Tải xuống"}
             </Button>
           </>
         }
       >
-        <p className="text-text-muted mb-3 text-sm">
-          Enter your current password to {dbAuth.mode === "export" ? "export" : "import"} the database.
-        </p>
+        {dbAuth.summary ? (
+          <div className="mb-4 space-y-2 text-sm" data-i18n-skip="true">
+            <p className="break-all font-semibold">{dbAuth.filename}</p>
+            <p className="text-text-muted">{dbAuth.summary.connections} kết nối · {dbAuth.summary.profiles} hồ sơ · {dbAuth.summary.keys} khóa API · {dbAuth.summary.pools} nhóm proxy</p>
+            <p>Thao tác này sẽ thay thế cấu hình hiện tại, kể cả các mục không có trong tệp. Thư viện kỹ năng và lịch sử sử dụng vẫn được giữ lại.</p>
+            {dbAuth.summary.legacyKeys && <p className="text-warning">Một số khóa thiếu thông tin hạn mức hoặc ngày hết hạn. Hãy kiểm tra và đặt lại các giới hạn này sau khi khôi phục.</p>}
+          </div>
+        ) : (
+          <p className="text-text-muted mb-3 text-sm">Bản sao lưu có thể chứa khóa API và thông tin đăng nhập. Hãy lưu tệp ở nơi an toàn.</p>
+        )}
         <Input
           type="password"
+          autoComplete="current-password"
+          label="Mật khẩu hiện tại"
           value={dbAuth.password}
           onChange={(e) => setDbAuth((s) => ({ ...s, password: e.target.value }))}
           onKeyDown={(e) => { if (e.key === "Enter" && dbAuth.password) handleDbAuthConfirm(); }}
-          placeholder="Current password"
+          placeholder="Nhập mật khẩu hiện tại"
           autoFocus
         />
       </Modal>

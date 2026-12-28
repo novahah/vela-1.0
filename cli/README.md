@@ -1,4 +1,4 @@
-# Vela 1.0.3
+# Vela 1.0.4
 
 Vela là cổng AI cá nhân chạy trên máy của bạn. Quản lý kết nối, xem hạn mức và gán hướng dẫn Markdown riêng cho từng mô hình trong một giao diện tiếng Việt.
 
@@ -25,6 +25,12 @@ Bản 1.0.0 cần nâng cấp thủ công. Từ 1.0.1, khi mở bảng điều k
 5. Trong **Tiết kiệm token**, có thể bật từng tùy chọn nén kết quả công cụ cũ. Rút gọn có thể làm mất chi tiết; các tùy chọn mới mặc định tắt. Vela không mở đường hầm hay Tailscale. Các tài khoản đã lưu có thể quản lý ở đầu trang Kết nối AI.
 
 **Chi phí:** Danh mục ưu tiên các dịch vụ có lựa chọn miễn phí, kể cả dịch vụ giới hạn lượt. Giá, khu vực và quyền sử dụng tùy nhà cung cấp. Vela không cấp thêm hạn mức hoặc bảo đảm mọi mô hình miễn phí. Kết nối do bạn tự thêm được giữ riêng; nút kiểm tra có thể dùng hạn mức. OpenCode Free và dịch vụ phụ trợ OpenCode Infinite không phải một. Gói này không cài kèm dịch vụ phụ trợ.
+
+## Sao lưu và khôi phục cấu hình
+
+Vào **Giao diện và dữ liệu** trong phần cài đặt để tải xuống hoặc nhập bản sao lưu JSON. Tệp có thể chứa khóa API và thông tin đăng nhập, vì vậy hãy cất riêng và không chia sẻ. Khi nhập, kiểm tra tên tệp và số lượng bản ghi trước khi xác nhận bằng mật khẩu hiện tại. Việc khôi phục **thay thế** cấu hình, không gộp hai bản.
+
+Bản sao JSON không bao gồm thư viện kỹ năng, quyền Auto Skill, nhật ký và lịch sử sử dụng. Để chuyển toàn bộ dữ liệu, hãy dừng Vela và sao lưu cả thư mục dữ liệu. Các bản JSON trước 1.0.4 không lưu hạn mức và ngày hết hạn của khóa API. Sau khi nhập bản cũ, hãy kiểm tra và đặt lại các giới hạn này.
 
 ## Tự đóng gói
 

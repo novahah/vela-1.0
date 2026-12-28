@@ -1,4 +1,4 @@
-# Vela 1.0.3
+# Vela 1.0.4
 
 ## English
 
@@ -26,6 +26,12 @@ Mỗi nhà cung cấp tự quy định hạn mức miễn phí. Một số nơi 
 1. Mở **Hồ sơ trợ lý**, bật tính năng, tạo hoặc chọn hồ sơ, gán đúng mô hình hoặc bí danh. Tại **AGENTS.md**, chọn **Nhập .md** (kể cả `agen.md`) hoặc dán nội dung. Bật hồ sơ rồi **Lưu thay đổi**. Vela gửi nội dung đã lưu, không tự đọc đường dẫn hoặc đồng bộ tệp trên ổ đĩa. Ghi chú dùng lại không được gửi.
 2. Trong **Thư viện kỹ năng**, chọn **Bật Auto Skill cho lần tải Markdown tiếp theo** trước khi tải tệp tin cậy. Với tệp đã lưu, mở **Auto Skill**, bật và tích chọn kỹ năng. Có thể thử một yêu cầu mẫu hoặc gọi đích danh bằng `@ten-skill`. Khi yêu cầu cục bộ khớp, Vela gửi toàn văn tối đa hai kỹ năng (tổng 16.384 ký tự) đến nhà cung cấp, không gửi cấu hình MCP.
 3. Gửi yêu cầu từ ứng dụng trỏ tới API Vela trên máy. Hướng dẫn và kỹ năng không áp dụng cho trang trò chuyện mở trực tiếp trên website của nhà cung cấp.
+
+## Sao lưu và khôi phục cấu hình
+
+Vào **Giao diện và dữ liệu** trong phần cài đặt để tải xuống hoặc nhập bản sao lưu JSON. Tệp có thể chứa khóa API và thông tin đăng nhập, vì vậy hãy cất riêng và không chia sẻ. Khi nhập, kiểm tra tên tệp và số lượng bản ghi trước khi xác nhận bằng mật khẩu hiện tại. Việc khôi phục **thay thế** cấu hình, không gộp hai bản.
+
+Bản sao JSON không bao gồm thư viện kỹ năng, quyền Auto Skill, nhật ký và lịch sử sử dụng. Để chuyển toàn bộ dữ liệu, hãy dừng Vela và sao lưu cả thư mục dữ liệu. Các bản JSON trước 1.0.4 không lưu hạn mức và ngày hết hạn của khóa API. Sau khi nhập bản cũ, hãy kiểm tra và đặt lại các giới hạn này.
 
 ## Mã nguồn
 

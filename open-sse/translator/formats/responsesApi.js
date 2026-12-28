@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { ROLE, OPENAI_BLOCK, RESPONSES_ITEM } from "../schema/index.js";
 
 /**
@@ -33,7 +34,11 @@ let responsesCallIdSeq = 0;
 
 export function clampResponsesCallId(id) {
   if (typeof id !== "string" || !id) return `call_${Date.now()}_${(responsesCallIdSeq += 1)}`;
-  return id.length > MAX_RESPONSES_CALL_ID_LEN ? id.substring(0, MAX_RESPONSES_CALL_ID_LEN) : id;
+  if (id.length <= MAX_RESPONSES_CALL_ID_LEN) return id;
+  // Parallel calls often differ only at the end. Use the full id for a stable
+  // suffix so results arriving out of order map to the same shortened ids.
+  const suffix = createHash("sha256").update(id).digest("hex").slice(0, 16);
+  return id.slice(0, MAX_RESPONSES_CALL_ID_LEN - suffix.length - 1) + "_" + suffix;
 }
 
 // Single-stringify: objects → JSON once; valid JSON strings pass through untouched;

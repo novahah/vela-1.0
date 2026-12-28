@@ -14,12 +14,26 @@ function textPart(part) {
 
 // Some clients put their own metadata inside user text. Strip it before
 // considering USER_REQUEST, even when a reminder contains an example envelope.
-const CONTEXT = /<(system(?:[-_](?:message|reminder))?|additional_metadata|environment_context|turn_aborted|ide_opened_file|ide_selection|instructions|user_rules|tool_result)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)/gi;
+const CONTEXT = /<(system(?:[-_](?:message|reminder))?|additional_metadata|user_settings_change|environment_context|turn_aborted|ide_opened_file|ide_selection|instructions|user_rules|tool_result)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)/gi;
 const USER_REQUEST = /<user_request\s*>([\s\S]*?)<\/user_request\s*>/gi;
 
 // Antigravity can append a separate, user-role session hook after USER_REQUEST.
 // Only cross complete metadata envelopes, and only recover a marked request.
-const REMINDER = /^(?:The following is a <SYSTEM_MESSAGE> not actually sent by the user\.[^\r\n]*\s*)?<(system_message|system-reminder|additional_metadata)\s*>[\s\S]*?<\/\1\s*>$/i;
+const HOOK_PREFIX = /^The following is a <SYSTEM_MESSAGE> not actually sent by the user\.(?: It is provided by the system as important information to pay attention to\.)?\s*/i;
+const REMINDER = /^<(system_message|system-reminder|additional_metadata|user_settings_change)\s*>[\s\S]*?<\/\1\s*>/i;
+
+function reminderOnly(part) {
+  let text = textPart(part).trim().replace(HOOK_PREFIX, "");
+  if (!text) return false;
+  // Consume one complete block at a time. Matching from the first opening
+  // tag to the last closing tag can swallow a real task between reminders.
+  while (text) {
+    const match = REMINDER.exec(text);
+    if (!match) return false;
+    text = text.slice(match[0].length).trimStart();
+  }
+  return true;
+}
 
 export function autoSkillQuery(body) {
   if (!Array.isArray(body.messages) && typeof body.input === "string") return extractQuery(body.input, false);
@@ -34,7 +48,7 @@ export function autoSkillQuery(body) {
         (responses && turn.type && turn.type !== RESPONSES_ITEM.MESSAGE)) return "";
     const content = gemini ? turn.parts : turn.content;
     const parts = Array.isArray(content) ? content : [content];
-    if (parts.length && parts.every(part => REMINDER.test(textPart(part).trim()))) continue;
+    if (parts.length && parts.every(reminderOnly)) continue;
     return extractQuery(content, i !== turns.length - 1);
   }
   return "";

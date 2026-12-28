@@ -7,14 +7,12 @@ import { injectReasoningContent } from "../utils/reasoningContentInjector.js";
 import { resolveSessionId } from "../utils/sessionManager.js";
 import { isMuseSparkModel } from "../providers/models/helpers.js";
 import { applyFingerprintTools } from "../utils/opencodeFingerprint.js";
-import { opencodeTlsFetch, resetOpencodeTlsSession } from "../services/opencodeTlsClient.js";
+import { opencodeTlsFetch } from "../services/opencodeTlsClient.js";
 import {
   opencodeInfiniteEnabled,
   opencodeInfiniteGateUrl,
   opencodeInfiniteHealthy,
-  opencodeInfiniteRotate,
   isOpencodeInfiniteLimitText,
-  canRotateOpencodeInfinite,
   recordOpencodeInfiniteLimit,
   recordOpencodeInfiniteSuccess,
 } from "../services/opencodeInfinite.js";
@@ -45,45 +43,17 @@ const OPENCODE_OVERLOAD_BASE_MS = 800;
 const OPENCODE_OVERLOAD_MAX_MS = 4000;
 const OPENCODE_OVERLOAD_RE = /overloaded/i;
 
-// Single-flight rotation guard so concurrent free-limit hits share one sidecar rotation.
-let _infiniteRotatePromise = null;
-const OPENCODE_INFINITE_ROTATE_ATTEMPTS = 3;
-
-async function rotateInfiniteOnce(reason, log, signal = null) {
-  if (_infiniteRotatePromise) return _infiniteRotatePromise;
-  _infiniteRotatePromise = (async () => {
-    log?.debug?.("PROXY", `OpenCode Infinite: rotating exit IP (${reason})`);
-    const res = await opencodeInfiniteRotate(reason, signal);
-    log?.debug?.("PROXY", `OpenCode Infinite: rotate ok=${res?.ok !== false} mode=${res?.active || res?.mode || "?"} ip=${res?.ip || "?"}`);
-    return res;
-  })().finally(() => {
-    _infiniteRotatePromise = null;
-  });
-  return _infiniteRotatePromise;
-}
-
-/**
- * Classify a gated free-lane rejection:
- * - "overload": transient 429 load shedding, worth retrying.
- * - "limit":    FreeUsageLimitError / free-limit / rate limit exceeded, eligible
- *               for exit-IP rotation when the OpenCode Infinite sidecar is up.
- * - "session":  any other 429 or 403, which can mean the session id itself is
- *               spent or flagged.
- * - null:       anything else.
- */
+// Only retry an explicit temporary overload. Never change route or identity
+// on quota errors, and leave Retry-After and the original body for the client.
 async function classifyRejection(response) {
-  const status = response?.status;
-  if (status !== 429 && status !== 403) return null;
-  if (status === 403) return "session";
+  if (response?.status !== 429) return null;
+  if (response.headers?.has?.("retry-after")) return "limit";
   try {
-    // The body is the response stream; clone it so a non-retryable 429 is still
-    // delivered intact to the caller.
     const text = await response.clone().text();
-    if (OPENCODE_OVERLOAD_RE.test(text)) return "overload";
     if (isOpencodeInfiniteLimitText(text)) return "limit";
-    return "session";
+    return OPENCODE_OVERLOAD_RE.test(text) ? "overload" : "limit";
   } catch {
-    return "session";
+    return "limit";
   }
 }
 
@@ -240,11 +210,7 @@ export function stableSessionId(credentials) {
   return sessionId;
 }
 
-// The memoized sessions above are never refreshed on failure, so once upstream
-// spends or flags one, every later request reuses it and fails the same way
-// until restart (#5559). Drop the rejected id so the next request mints a fresh
-// one. Match by value, not identity key: a concurrent request may already have
-// minted a replacement, which must survive.
+// Explicit removal only. Match by value so a concurrent replacement survives.
 export function forgetOpencodeSession(sessionId) {
   if (!sessionId) return false;
   let removed = false;
@@ -497,7 +463,7 @@ export class OpenCodeExecutor extends BaseExecutor {
   // URL through when one is). Fail-open: without wreq-js the request still goes
   // out on native fetch instead of erroring here.
   async execute(args) {
-    let credentials = this.prepareRequestCredentials(args);
+    const credentials = this.prepareRequestCredentials(args);
     const hasExplicitProxy =
       args.proxyOptions?.enabled === true ||
       args.proxyOptions?.connectionProxyEnabled === true ||
@@ -522,14 +488,6 @@ export class OpenCodeExecutor extends BaseExecutor {
     directFetch.proxyCapable = true;
     const run = () => super.execute({ ...args, credentials, proxyOptions: effectiveProxyOptions, directFetch });
 
-    // The free lane sheds load with 429 "The inference service is overloaded.
-    // Please try again later." even after the request passes the TLS gate, and
-    // the OpenCode CLI retries it. Match that behaviour here: inspect a clone of
-    // the body (a stream, so never read the original), retry transient overloads
-    // with backoff, rotate exit IP via the OpenCode Infinite sidecar on free-limit,
-    // and hand back every other response untouched.
-    let rotateCount = 0;
-    let rotatedLastAttempt = false;
     for (let attempt = 1; ; attempt++) {
       const result = await run();
       if (result?.response?.ok && useInfinite) {
@@ -537,43 +495,7 @@ export class OpenCodeExecutor extends BaseExecutor {
       }
       const rejection = await classifyRejection(result?.response);
       if (rejection === "limit") {
-        if (forgetOpencodeSession(credentials[SESSION_FIELD])) {
-          args.log?.debug?.("SESSION", `OpenCode ${result.response.status}: dropped cached session before rotate`);
-        }
-        if (useInfinite && rotatedLastAttempt) {
-          const cb = recordOpencodeInfiniteLimit();
-          if (cb.tripped) {
-            args.log?.debug?.("PROXY", `OpenCode Infinite: circuit opened for cooldown after ${cb.streak} consecutive limited exits`);
-            return result;
-          }
-        }
-        if (useInfinite && rotateCount < OPENCODE_INFINITE_ROTATE_ATTEMPTS && canRotateOpencodeInfinite() && !args.signal?.aborted) {
-          rotateCount++;
-          const rot = await rotateInfiniteOnce("free-limit", args.log, args.signal);
-          if (args.signal?.aborted) {
-            result.response.body?.cancel?.().catch?.(() => {});
-            throw new DOMException("The operation was aborted.", "AbortError");
-          }
-          if (rot?.ok !== false) {
-            result.response.body?.cancel?.().catch?.(() => {});
-            resetOpencodeTlsSession();
-            rotatedLastAttempt = true;
-            // Re-mint a fresh session id for the new exit IP.
-            credentials = this.prepareRequestCredentials({ ...args, credentials: args.credentials });
-            attempt = Math.max(0, attempt - 1);
-            continue;
-          }
-          // Rotation failed; return the original 429 response untouched.
-          return result;
-        }
-        return result;
-      }
-      if (rejection === "session") {
-        // A client-supplied native session is not ours to replace; this only
-        // drops ids we minted, so the next request starts on a fresh one.
-        if (forgetOpencodeSession(credentials[SESSION_FIELD])) {
-          args.log?.debug?.("SESSION", `OpenCode ${result.response.status}: dropped cached session, next request re-mints`);
-        }
+        if (useInfinite) recordOpencodeInfiniteLimit();
         return result;
       }
       // A disconnected client should not keep the retry loop (and the free lane)

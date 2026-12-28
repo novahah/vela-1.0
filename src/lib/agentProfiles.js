@@ -1,4 +1,4 @@
-// src/lib/agentProfiles.js — server-side validation for settings and imported databases.
+// src/lib/agentProfiles.js — validation for settings and backup previews.
 // Rules are literal Markdown, never filenames, URLs or templates.
 const MAX_BYTES = 1024 * 1024;
 const MAX_TEXT = 65_536;
@@ -60,6 +60,6 @@ export function parseAgentProfiles(value) {
     profiles.push(clean);
   }
   // Measure UTF-8 bytes, not JavaScript code units, and include duplicates in the submitted limit.
-  if (Buffer.byteLength(JSON.stringify(value)) > MAX_BYTES) return { error: "Agent Profiles exceed 1 MiB" };
+  if (new TextEncoder().encode(JSON.stringify(value)).byteLength > MAX_BYTES) return { error: "Agent Profiles exceed 1 MiB" };
   return { config: { ...value, profiles } };
 }

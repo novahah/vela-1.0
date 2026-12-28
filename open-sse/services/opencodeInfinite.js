@@ -61,18 +61,16 @@ function saveCircuit(state) {
   }
 }
 
-export function canRotateOpencodeInfinite(now = Date.now()) {
+function currentCircuit(now) {
   const state = loadCircuit();
-  if (state.cooldownUntil > now) return false;
-  if (state.cooldownUntil > 0 && state.cooldownUntil <= now) {
-    // Cooldown expired: transition to half-open with a fresh streak window.
-    saveCircuit({ streak: 0, cooldownUntil: 0 });
-  }
-  return true;
+  return state.cooldownUntil > 0 && state.cooldownUntil <= now
+    ? { streak: 0, cooldownUntil: 0 }
+    : state;
 }
 
 export function recordOpencodeInfiniteLimit(now = Date.now()) {
-  const state = loadCircuit();
+  const state = currentCircuit(now);
+  if (state.cooldownUntil > now) return { ...state, tripped: true };
   const streak = state.streak + 1;
   const threshold = limitStreakThreshold();
   const cooldownUntil = streak >= threshold ? now + cooldownDurationMs() : 0;
@@ -91,7 +89,7 @@ export function resetOpencodeInfiniteCircuitCache() {
 }
 
 export function opencodeInfiniteCircuitStatus(now = Date.now()) {
-  const state = loadCircuit();
+  const state = currentCircuit(now);
   return {
     streak: state.streak,
     threshold: limitStreakThreshold(),
@@ -127,6 +125,7 @@ function readToken() {
 }
 
 export function opencodeInfiniteEnabled() {
+  if (["off", "false", "0", "direct", "none"].includes(env("OPENCODE_INFINITE_GATE").toLowerCase())) return false;
   const flag = env("OPENCODE_INFINITE").toLowerCase();
   if (flag === "0" || flag === "false" || flag === "off" || flag === "no") return false;
   if (flag === "1" || flag === "true" || flag === "on" || flag === "yes") return true;
@@ -134,13 +133,8 @@ export function opencodeInfiniteEnabled() {
 }
 
 export function opencodeInfiniteGateUrl() {
-  const explicit = env("OPENCODE_INFINITE_GATE");
-  if (explicit) {
-    const v = explicit.toLowerCase();
-    if (v === "off" || v === "false" || v === "0" || v === "direct" || v === "none") return "";
-    return explicit;
-  }
-  return readToken() ? DEFAULT_GATE : "";
+  if (!opencodeInfiniteEnabled()) return "";
+  return env("OPENCODE_INFINITE_GATE") || DEFAULT_GATE;
 }
 
 export function opencodeInfiniteControlUrl() {
@@ -166,21 +160,31 @@ async function control(route, { method = "GET", body, timeoutMs = 300000, signal
       headers,
       body: payload,
       signal: reqSignal,
+      redirect: "error",
+      cache: "no-store",
     });
-    const text = await res.text();
-    let json = null;
-    if (text) {
-      try { json = JSON.parse(text); } catch { json = null; }
+    const json = await res.json().catch(() => null);
+    if (!res.ok) return { ok: false, message: `OpenCode Infinite: HTTP ${res.status}` };
+    if (!json || typeof json !== "object" || Array.isArray(json)) {
+      return { ok: false, message: "Invalid OpenCode Infinite response" };
     }
-    if (json && typeof json === "object") return json;
-    return { ok: res.ok, message: text || `HTTP ${res.status}` };
+    if (json.error || (json.ok !== undefined && json.ok !== true)) {
+      return { ok: false, message: typeof json.message === "string" ? json.message : "OpenCode Infinite request failed" };
+    }
+    return json;
   } catch (error) {
     return { ok: false, message: error?.message || String(error) };
   }
 }
 
 export async function opencodeInfiniteStatus() {
-  return control("/status", { timeoutMs: 1500 });
+  if (!opencodeInfiniteEnabled()) return { ok: false, message: "OpenCode Infinite disabled" };
+  const status = await control("/status", { timeoutMs: 1500 });
+  if (status.ok === false) return status;
+  if (!(typeof status.mode === "string" && status.mode.trim()) && !status.control) {
+    return { ok: false, message: "Invalid OpenCode Infinite status" };
+  }
+  return { ...status, ok: true };
 }
 
 export async function opencodeInfiniteHealthy() {
@@ -188,7 +192,7 @@ export async function opencodeInfiniteHealthy() {
   const now = Date.now();
   if (now - _health.at < HEALTH_TTL_MS) return _health.ok;
   const s = await opencodeInfiniteStatus();
-  _health = { ok: !!(s && s.ok !== false && (s.mode || s.control)), at: now };
+  _health = { ok: s.ok === true, at: now };
   return _health.ok;
 }
 

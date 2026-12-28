@@ -83,3 +83,62 @@ describe("OpenAI → Codex Responses (reverse)", () => {
     expect(fc.call_id.length).toBeLessThanOrEqual(64);
   });
 });
+
+describe("Responses tool and instruction continuity", () => {
+  const tools = [{ type: "function", function: { name: "read", parameters: { type: "object" } } }];
+  it.each(["function_call_output", "custom_tool_call_output"])("does not reuse a stale summary after %s", type => {
+    const out = R2O({ input: [
+      { type: "reasoning", summary: [{ type: "summary_text", text: "prior" }], encrypted_content: "previous" },
+      { type, call_id: "last", output: "value" },
+      { role: "assistant", content: "answer" },
+    ] });
+    expect(out.messages.at(-1)).toEqual({ role: "assistant", content: "answer" });
+  });
+
+  it("keeps all nonempty system and developer messages in order", () => {
+    const out = O2R({ messages: [
+      { role: "developer", content: "  " },
+      { role: "system", content: "  # Heading\n    sample" },
+      { role: "developer", content: [{ type: "text", text: "Part A" }, { type: "text", text: "Part B" }] },
+      { role: "user", content: "Hello" },
+      { role: "system", content: "Final instruction" },
+    ] });
+    expect(out.instructions).toBe("  # Heading\n    sample\n\nPart A\nPart B\n\nFinal instruction");
+    expect(out.input.map(item => item.role)).toEqual(["user"]);
+  });
+
+  it.each(["none", "required", "auto"])('preserves tool_choice "%s" and disabled parallel calls', tool_choice => {
+    const out = O2R({ messages: [{ role: "user", content: "Hello" }], tools, tool_choice, parallel_tool_calls: false });
+    expect(out).toMatchObject({ tool_choice, parallel_tool_calls: false });
+  });
+
+  it("flattens named tool choices and ignores references to removed functions", () => {
+    const request = name => O2R({ messages: [{ role: "user", content: "go" }], tools,
+      tool_choice: { type: "function", function: { name } }, parallel_tool_calls: true });
+    expect(request("read")).toMatchObject({ tool_choice: { type: "function", name: "read" }, parallel_tool_calls: true });
+    expect(request("stale")).not.toHaveProperty("tool_choice");
+  });
+
+  it("drops only the output of a rejected call, allowing later reuse of the id", () => {
+    const call = (id, name) => ({ id, type: "function", function: { name, arguments: "{}" } });
+    const result = (tool_call_id, content) => ({ role: "tool", tool_call_id, content });
+    const out = O2R({ messages: [
+      { role: "assistant", content: null, tool_calls: [call("a", " "), call("b", "read")] },
+      result("b", "first"), result("a", "orphan"),
+      { role: "assistant", content: null, tool_calls: [call("a", "read")] }, result("a", "second"),
+    ] });
+    expect(out.input.filter(i => i.type === "function_call_output").map(i => i.output)).toEqual(["first", "second"]);
+  });
+
+  it("keeps separate parallel calls whose long ids start with the same 64 characters", () => {
+    const ids = ["A", "B"].map(end => "call_" + "x".repeat(80) + end);
+    const out = O2R({ messages: [
+      { role: "assistant", content: null, tool_calls: ids.map(id => ({ id, type: "function", function: { name: "read", arguments: "{}" } })) },
+      ...[...ids].reverse().map(tool_call_id => ({ role: "tool", tool_call_id, content: "ok" })),
+    ] });
+    const [a, b, second, first] = out.input.map(item => item.call_id);
+    expect(a).not.toBe(b);
+    expect([first, second]).toEqual([a, b]);
+    for (const id of [a, b]) expect(id).toMatch(/^[\w-]{1,64}$/);
+  });
+});

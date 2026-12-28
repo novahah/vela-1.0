@@ -17,7 +17,7 @@ export async function GET(request) {
       return NextResponse.json({ error: "Invalid password" }, { status: 401 });
     }
     const payload = await exportDb();
-    return NextResponse.json(payload);
+    return NextResponse.json(payload, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     console.log("Error exporting database:", error);
     return NextResponse.json({ error: "Failed to export database" }, { status: 500 });
@@ -41,11 +41,8 @@ export async function POST(request) {
     }
 
     return NextResponse.json({ success: true });
-  } catch (error) {
-    console.log("Error importing database:", error);
-    return NextResponse.json(
-      { error: error?.message || "Failed to import database" },
-      { status: 400 }
-    );
+  } catch {
+    // JSON and SQLite errors can contain fragments of the submitted backup.
+    return NextResponse.json({ error: "Invalid or incomplete Vela backup" }, { status: 400 });
   }
 }

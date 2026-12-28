@@ -1,3 +1,10 @@
+# Vela 1.0.4
+
+- Kiểm tra tệp sao lưu trước khi thay cấu hình. Hiển thị số kết nối, hồ sơ, khóa API và nhóm proxy để xác nhận. Từ chối tệp thiếu mục, sai cấu trúc hoặc trùng bản ghi thay vì ghi đè một phần.
+- Lưu và khôi phục đúng hạn mức, chu kỳ đặt lại và ngày hết hạn của khóa API. Giữ độ ưu tiên bằng 0, cập nhật giá và biểu mẫu sau khi nhập. Cảnh báo khi bản sao cũ thiếu thông tin giới hạn.
+- Khi chuyển Chat Completions sang Responses, giữ chỉ dẫn hệ thống và nhà phát triển theo thứ tự, lựa chọn công cụ và thiết lập gọi song song. Phân biệt mã lệnh dài có cùng tiền tố, bỏ kết quả của lệnh không có tên và không dùng lại tóm tắt qua kết quả công cụ.
+- Auto Skill bỏ qua thông báo đổi cài đặt và phân biệt yêu cầu mới nằm giữa các thông báo với nội dung của lượt trước.
+
 # Vela 1.0.3
 
 - Gộp các bản sửa của 1.0.2 chưa phát hành để nâng cấp trực tiếp từ 1.0.0 hoặc 1.0.1.
