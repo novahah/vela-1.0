@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import PropTypes from "prop-types";
 import { Button, Badge, Input, Modal, Select } from "@/shared/components";
 import { AI_PROVIDERS } from "@/shared/constants/providers";
@@ -10,7 +10,13 @@ import { parseAzureDeploymentNames } from "open-sse/providers/azureDeployment.js
 
 const BULK_PLACEHOLDER = `name1|sk-key1\nname2|sk-key2\nsk-key-only-auto-named`;
 
-export default function AddApiKeyModal({ isOpen, provider, providerName, isCompatible, isAnthropic, authType, authHint, website, proxyPools, error, existingNames, onSave, onBulkDone, onClose }) {
+export default function AddApiKeyModal({ isOpen, ...props }) {
+  // A closed dialog must not retain credentials, bulk input or validation state.
+  if (!isOpen || !props.provider) return null;
+  return <ApiKeyForm key={props.provider} {...props} />;
+}
+
+function ApiKeyForm({ provider, providerName, isCompatible, isAnthropic, authType, authHint, website, proxyPools, error, existingNames, onSave, onBulkDone, onClose }) {
   const NONE_PROXY_POOL_VALUE = "__none__";
   const isOllamaLocal = provider === "ollama-local";
   const isCookie = authType === "cookie";
@@ -32,14 +38,14 @@ export default function AddApiKeyModal({ isOpen, provider, providerName, isCompa
   const providerRegions = AI_PROVIDERS?.[provider]?.regions || null;
   const defaultRegion = AI_PROVIDERS?.[provider]?.defaultRegion || providerRegions?.[0]?.id || "";
 
-  const [formData, setFormData] = useState({
-    name: "",
+  const [formData, setFormData] = useState(() => ({
+    name: nextConnectionName(providerName || provider, existingNames),
     apiKey: "",
     defaultModel: "",
     priority: 1,
     proxyPoolId: NONE_PROXY_POOL_VALUE,
     ollamaHostUrl: "",
-  });
+  }));
   const [azureData, setAzureData] = useState({
     azureEndpoint: "",
     apiVersion: "2024-10-01-preview",
@@ -62,18 +68,6 @@ export default function AddApiKeyModal({ isOpen, provider, providerName, isCompa
   const [saving, setSaving] = useState(false);
   const [cliDetecting, setCliDetecting] = useState(false);
   const [cliDetectError, setCliDetectError] = useState(null);
-
-  // Prefill the connection name as "<provider> <n>" using the indexes already
-  // taken. existingNames arrives as a new array every render, so depend on a
-  // stable key to avoid resetting what the user is typing.
-  const existingNamesKey = (existingNames || []).join("\n");
-  useEffect(() => {
-    if (!isOpen) return;
-    const names = existingNamesKey ? existingNamesKey.split("\n") : [];
-    // Reset to the suggested name whenever the dialog opens.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setFormData((prev) => ({ ...prev, name: nextConnectionName(providerName || provider, names) }));
-  }, [isOpen, providerName, provider, existingNamesKey]);
 
   const handleCommandCodeAutoImport = async () => {
     setCliDetecting(true);
@@ -262,10 +256,8 @@ export default function AddApiKeyModal({ isOpen, provider, providerName, isCompa
     if (success > 0 && onBulkDone) onBulkDone();
   };
 
-  if (!provider) return null;
-
   return (
-    <Modal isOpen={isOpen} title={`Add ${providerName || provider} ${credentialLabel}`} onClose={onClose}>
+    <Modal isOpen title={`Add ${providerName || provider} ${credentialLabel}`} onClose={onClose}>
       <div className="flex flex-col gap-4">
         {/* Mode switcher. Hidden for AWS credentials: bulk lines carry only a key, so a
             Bedrock entry would be saved with no access key id or profile and never work. */}

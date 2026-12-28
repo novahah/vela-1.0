@@ -114,6 +114,7 @@ export function openaiResponsesToOpenAIRequest(model, body, stream, credentials)
   let pendingReasoning = "";
   let pendingReasoningEncrypted = "";
   const customToolNames = new Set();
+  const skippedCalls = new Set();
 
   const responseTools = [
     ...(Array.isArray(body.tools) ? body.tools : []),
@@ -170,8 +171,13 @@ export function openaiResponsesToOpenAIRequest(model, body, stream, credentials)
         ? item.content.map(c => {
           if (c.type === RESPONSES_ITEM.INPUT_TEXT) return { type: OPENAI_BLOCK.TEXT, text: c.text };
           if (c.type === RESPONSES_ITEM.OUTPUT_TEXT) return { type: OPENAI_BLOCK.TEXT, text: c.text };
+          // A Files API id is not a URL. Keep it as a typed file reference.
+          if (c.type === RESPONSES_ITEM.INPUT_FILE || (c.type === RESPONSES_ITEM.INPUT_IMAGE && !c.image_url && c.file_id)) {
+            const { file_id, file_data, filename } = c;
+            return { type: OPENAI_BLOCK.FILE, file: file_id ? { file_id } : { file_data, filename } };
+          }
           if (c.type === RESPONSES_ITEM.INPUT_IMAGE) {
-            const url = c.image_url || c.file_id || "";
+            const url = typeof c.image_url === "string" ? c.image_url : c.image_url?.url;
             return { type: OPENAI_BLOCK.IMAGE_URL, image_url: { url, detail: c.detail || "auto" } };
           }
           return c;
@@ -187,6 +193,12 @@ export function openaiResponsesToOpenAIRequest(model, body, stream, credentials)
       result.messages.push(msg);
     }
     else if (itemType === RESPONSES_ITEM.FUNCTION_CALL || itemType === RESPONSES_ITEM.CUSTOM_TOOL_CALL) {
+      // Reject a nameless call before consuming reasoning or creating an empty turn.
+      if (!validName(item.name)) {
+        if (item.call_id) skippedCalls.add(item.call_id);
+        continue;
+      }
+      skippedCalls.delete(item.call_id);
       // Start or append to assistant message with tool_calls
       if (!currentAssistantMsg) {
         currentAssistantMsg = {
@@ -196,8 +208,6 @@ export function openaiResponsesToOpenAIRequest(model, body, stream, credentials)
         };
         attachPendingReasoning(currentAssistantMsg);
       }
-      // Skip items with empty/missing name — Codex/OpenAI reject nameless tool calls (#444)
-      if (!item.name || typeof item.name !== "string" || item.name.trim() === "") continue;
       const name = flattenName(item.namespace, item.name);
       const toolInput = itemType === RESPONSES_ITEM.CUSTOM_TOOL_CALL
         ? { input: typeof item.input === "string" ? item.input : JSON.stringify(item.input ?? "") }
@@ -212,6 +222,7 @@ export function openaiResponsesToOpenAIRequest(model, body, stream, credentials)
       });
     }
     else if (itemType === RESPONSES_ITEM.FUNCTION_CALL_OUTPUT || itemType === RESPONSES_ITEM.CUSTOM_TOOL_CALL_OUTPUT) {
+      if (skippedCalls.delete(item.call_id)) continue;
       // Flush assistant message first if exists
       if (currentAssistantMsg) {
         result.messages.push(currentAssistantMsg);
@@ -458,7 +469,12 @@ export function openaiToOpenAIResponsesRequest(model, body, stream, credentials)
               const url = typeof c.image_url === "string" ? c.image_url : c.image_url?.url;
               return { type: RESPONSES_ITEM.INPUT_IMAGE, image_url: url, detail: c.image_url?.detail || "auto" };
             }
-            if (c.type === RESPONSES_ITEM.INPUT_IMAGE) return c;
+            if (c.type === OPENAI_BLOCK.FILE && c.file) {
+              const { file_id, file_data, filename } = c.file;
+              if (file_id) return { type: RESPONSES_ITEM.INPUT_FILE, file_id };
+              if (file_data) return { type: RESPONSES_ITEM.INPUT_FILE, file_data, filename };
+            }
+            if (c.type === RESPONSES_ITEM.INPUT_IMAGE || c.type === RESPONSES_ITEM.INPUT_FILE) return c;
             // Serialize any unknown type (tool_use, tool_result, thinking, etc.) as text
             const text = c.text || c.content || JSON.stringify(c);
             return { type: contentType, text: typeof text === "string" ? text : JSON.stringify(text) };

@@ -25,7 +25,11 @@ const CLUSTERS = [
   { id: "in", flag: "🇮🇳", name: "India", host: "mimo-server-in" },
 ];
 
-export default function XiaomiMimoAuthModal({ isOpen, onSuccess, onClose }) {
+export default function XiaomiMimoAuthModal(props) {
+  return props.isOpen ? <XiaomiMimoAuthModalContent {...props} /> : null;
+}
+
+function XiaomiMimoAuthModalContent({ isOpen, onSuccess, onClose }) {
   const [phase, setPhase] = useState("detecting"); // detecting | found | not-found | importing
   const [detectResult, setDetectResult] = useState(null);
   const [existingConnection, setExistingConnection] = useState(null);
@@ -39,12 +43,14 @@ export default function XiaomiMimoAuthModal({ isOpen, onSuccess, onClose }) {
   const [sessPageUrl, setSessPageUrl] = useState(null);
   const [sessRegion, setSessRegion] = useState("cn");
   const sessTimerRef = useRef(null);
+  const timeoutRef = useRef(null);
 
   const stopSessionPoll = () => {
     if (sessTimerRef.current) {
       clearInterval(sessTimerRef.current);
       sessTimerRef.current = null;
     }
+    clearTimeout(timeoutRef.current);
     setSessPolling(false);
   };
 
@@ -53,13 +59,6 @@ export default function XiaomiMimoAuthModal({ isOpen, onSuccess, onClose }) {
   // Detect local credentials when the modal opens (non-blocking: never trap the spinner)
   useEffect(() => {
     if (!isOpen) return;
-
-    setPhase("detecting");
-    setError(null);
-    setDetectResult(null);
-    setExistingConnection(null);
-    setShowClusterModal(false);
-    setSessError(null);
 
     const runDetect = async () => {
       try {
@@ -144,13 +143,11 @@ export default function XiaomiMimoAuthModal({ isOpen, onSuccess, onClose }) {
       setSessPageUrl(data.pageUrl);
       window.open(data.pageUrl, "mimo-session-login", "width=500,height=760");
       setSessPolling(true);
-      const startedAt = Date.now();
+      timeoutRef.current = setTimeout(() => {
+        stopSessionPoll();
+        setSessError("Login timed out. Please retry.");
+      }, 14 * 60 * 1000);
       sessTimerRef.current = setInterval(async () => {
-        if (Date.now() - startedAt > 14 * 60 * 1000) {
-          stopSessionPoll();
-          setSessError("Login timed out. Please retry.");
-          return;
-        }
         try {
           const sres = await fetch(`/api/oauth/xiaomi-mimo/login/status?state=${data.state}`);
           const sd = await sres.json();

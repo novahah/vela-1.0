@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect } from "react";
 import VelaIcon from "@/shared/components/VelaIcon";
 import Card from "@/shared/components/Card";
 import Button from "@/shared/components/Button";
@@ -85,83 +85,75 @@ function CollapsibleSection({ title, children, defaultOpen = false, icon = null 
 }
 
 export default function RequestDetailsTab() {
-  const [details, setDetails] = useState([]);
-  const [pagination, setPagination] = useState({
+  const [query, setQuery] = useState({
     page: 1,
     pageSize: 20,
-    totalItems: 0,
-    totalPages: 0
+    provider: "",
+    startDate: "",
+    endDate: "",
   });
-  const [loading, setLoading] = useState(false);
+  const [result, setResult] = useState(null);
+  const loading = result?.query !== query;
+  const details = loading ? [] : result.details;
   const [selectedDetail, setSelectedDetail] = useState(null);
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const [providers, setProviders] = useState([]);
   const [providerNameCache, setProviderNameCache] = useState(null);
-  const [filters, setFilters] = useState({
-    provider: "",
-    startDate: "",
-    endDate: ""
-  });
+  useEffect(() => {
+    let cancelled = false;
+    async function fetchProviders() {
+      try {
+        const res = await fetch("/api/usage/providers");
+        const data = await res.json();
+        if (cancelled) return;
+        setProviders(data.providers || []);
 
-  const fetchProviders = useCallback(async () => {
-    try {
-      const res = await fetch("/api/usage/providers");
-      const data = await res.json();
-      setProviders(data.providers || []);
-
-      const cache = await fetchProviderNames();
-      setProviderNameCache(cache.providerNameCache);
-    } catch (error) {
-      console.error("Failed to fetch providers:", error);
+        const cache = await fetchProviderNames();
+        if (!cancelled) setProviderNameCache(cache.providerNameCache);
+      } catch (error) {
+        console.error("Failed to fetch providers:", error);
+      }
     }
+
+    fetchProviders();
+    return () => { cancelled = true; };
   }, []);
 
-  const fetchDetails = useCallback(async () => {
-    setLoading(true);
-    try {
-      const params = new URLSearchParams({
-        page: pagination.page.toString(),
-        pageSize: pagination.pageSize.toString()
-      });
-      if (filters.provider) params.append("provider", filters.provider);
-      if (filters.startDate) params.append("startDate", filters.startDate);
-      if (filters.endDate) params.append("endDate", filters.endDate);
+  useEffect(() => {
+    let cancelled = false;
+    async function fetchDetails() {
+      try {
+        const params = new URLSearchParams({
+          page: query.page.toString(),
+          pageSize: query.pageSize.toString(),
+        });
+        if (query.provider) params.append("provider", query.provider);
+        if (query.startDate) params.append("startDate", query.startDate);
+        if (query.endDate) params.append("endDate", query.endDate);
 
-      const res = await fetch(`/api/usage/request-details?${params}`);
-      const data = await res.json();
-
-      setDetails(data.details || []);
-      setPagination(prev => ({ ...prev, ...data.pagination }));
-    } catch (error) {
-      console.error("Failed to fetch request details:", error);
-    } finally {
-      setLoading(false);
+        const res = await fetch(`/api/usage/request-details?${params}`);
+        const data = await res.json();
+        if (!cancelled) {
+          setResult({ query, details: data.details || [], totalItems: data.pagination?.totalItems ?? 0 });
+        }
+      } catch (error) {
+        if (cancelled) return;
+        console.error("Failed to fetch request details:", error);
+        setResult({ query, details: [], totalItems: 0 });
+      }
     }
-  }, [pagination.page, pagination.pageSize, filters]);
 
-  useEffect(() => {
-    fetchProviders();
-  }, [fetchProviders]);
-
-  useEffect(() => {
     fetchDetails();
-  }, [fetchDetails]);
+    return () => { cancelled = true; };
+  }, [query]);
 
   const handleViewDetail = (detail) => {
     setSelectedDetail(detail);
     setIsDrawerOpen(true);
   };
 
-  const handlePageChange = (newPage) => {
-    setPagination(prev => ({ ...prev, page: newPage }));
-  };
-
-  const handlePageSizeChange = (newPageSize) => {
-    setPagination(prev => ({ ...prev, pageSize: newPageSize, page: 1 }));
-  };
-
-  const handleClearFilters = () => {
-    setFilters({ provider: "", startDate: "", endDate: "" });
+  const updateFilters = (changes) => {
+    setQuery((prev) => ({ ...prev, ...changes, page: 1 }));
   };
 
   return (
@@ -172,8 +164,8 @@ export default function RequestDetailsTab() {
             <label htmlFor="provider-filter" className="text-sm font-medium text-text-main">Provider</label>
             <select
               id="provider-filter"
-              value={filters.provider}
-              onChange={(e) => setFilters({ ...filters, provider: e.target.value })}
+              value={query.provider}
+              onChange={(e) => updateFilters({ provider: e.target.value })}
               className={cn(
                 "h-9 px-3 rounded-full lg-inset",
                 "text-sm text-text-main focus:outline-none focus:ring-2 focus:ring-primary/30",
@@ -194,8 +186,8 @@ export default function RequestDetailsTab() {
             <input
               id="start-date-filter"
               type="datetime-local"
-              value={filters.startDate}
-              onChange={(e) => setFilters({ ...filters, startDate: e.target.value })}
+              value={query.startDate}
+              onChange={(e) => updateFilters({ startDate: e.target.value })}
               className={cn(
                 "h-9 px-3 rounded-full lg-inset",
                 "w-full min-w-0 text-sm text-text-main focus:outline-none focus:ring-2 focus:ring-primary/30"
@@ -208,8 +200,8 @@ export default function RequestDetailsTab() {
             <input
               id="end-date-filter"
               type="datetime-local"
-              value={filters.endDate}
-              onChange={(e) => setFilters({ ...filters, endDate: e.target.value })}
+              value={query.endDate}
+              onChange={(e) => updateFilters({ endDate: e.target.value })}
               className={cn(
                 "h-9 px-3 rounded-full lg-inset",
                 "w-full min-w-0 text-sm text-text-main focus:outline-none focus:ring-2 focus:ring-primary/30"
@@ -221,8 +213,8 @@ export default function RequestDetailsTab() {
             <span className="hidden text-sm font-medium text-text-main opacity-0 lg:block" aria-hidden="true">Clear</span>
             <Button 
               variant="ghost" 
-              onClick={handleClearFilters}
-              disabled={!filters.provider && !filters.startDate && !filters.endDate}
+              onClick={() => updateFilters({ provider: "", startDate: "", endDate: "" })}
+              disabled={!query.provider && !query.startDate && !query.endDate}
               className="w-full"
             >
               Clear Filters
@@ -317,11 +309,11 @@ export default function RequestDetailsTab() {
         {!loading && details.length > 0 && (
           <div className="border-t border-black/5 dark:border-white/5">
             <Pagination
-              currentPage={pagination.page}
-              pageSize={pagination.pageSize}
-              totalItems={pagination.totalItems}
-              onPageChange={handlePageChange}
-              onPageSizeChange={handlePageSizeChange}
+              currentPage={query.page}
+              pageSize={query.pageSize}
+              totalItems={result.totalItems}
+              onPageChange={(page) => setQuery((prev) => ({ ...prev, page }))}
+              onPageSizeChange={(pageSize) => updateFilters({ pageSize })}
             />
           </div>
         )}

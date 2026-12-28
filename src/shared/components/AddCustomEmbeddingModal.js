@@ -1,40 +1,28 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import PropTypes from "prop-types";
 import { Modal, Input, Button, Badge } from "@/shared/components";
 
 const DEFAULT_BASE_URL = "https://api.openai.com/v1";
 
 // Dual-mode modal: edit when `node` provided, add otherwise
-export default function AddCustomEmbeddingModal({ isOpen, onClose, onCreated, onSaved, node }) {
+export default function AddCustomEmbeddingModal({ isOpen, ...props }) {
+  return isOpen ? <EmbeddingForm key={props.node?.id ?? "new"} {...props} /> : null;
+}
+
+function EmbeddingForm({ onClose, onCreated, onSaved, node }) {
   const isEdit = !!node;
-  const [formData, setFormData] = useState({
-    name: "",
-    prefix: "",
-    baseUrl: DEFAULT_BASE_URL,
-  });
+  const [formData, setFormData] = useState(() => ({
+    name: node?.name || "",
+    prefix: node?.prefix || "",
+    baseUrl: node?.baseUrl || DEFAULT_BASE_URL,
+  }));
   const [submitting, setSubmitting] = useState(false);
   const [checkKey, setCheckKey] = useState("");
   const [checkModelId, setCheckModelId] = useState("");
   const [validating, setValidating] = useState(false);
   const [validationResult, setValidationResult] = useState(null);
-
-  useEffect(() => {
-    if (!isOpen) return;
-    setValidationResult(null);
-    setCheckKey("");
-    setCheckModelId("");
-    if (isEdit) {
-      setFormData({
-        name: node.name || "",
-        prefix: node.prefix || "",
-        baseUrl: node.baseUrl || DEFAULT_BASE_URL,
-      });
-    } else {
-      setFormData({ name: "", prefix: "", baseUrl: DEFAULT_BASE_URL });
-    }
-  }, [isOpen, isEdit, node]);
 
   const handleSubmit = async () => {
     if (!formData.name.trim() || !formData.prefix.trim() || !formData.baseUrl.trim()) return;
@@ -108,7 +96,7 @@ export default function AddCustomEmbeddingModal({ isOpen, onClose, onCreated, on
   };
 
   return (
-    <Modal isOpen={isOpen} title={isEdit ? "Edit Custom Embedding" : "Add Custom Embedding"} onClose={onClose}>
+    <Modal isOpen title={isEdit ? "Edit Custom Embedding" : "Add Custom Embedding"} onClose={onClose}>
       <div className="flex flex-col gap-4">
         <Input
           label="Name"

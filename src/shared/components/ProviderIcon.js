@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import Image from "next/image";
 import PropTypes from "prop-types";
 import { getProviderIconSrc, markProviderIconMissing } from "@/shared/utils/providerIcon";
 
@@ -22,9 +23,9 @@ export default function ProviderIcon({
   fallbackColor,
 }) {
   const effectiveSrc = resolveSrc(src, providerId);
-  const [errored, setErrored] = useState(false);
+  const [failedSrc, setFailedSrc] = useState(null);
 
-  if (!effectiveSrc || errored) {
+  if (!effectiveSrc || effectiveSrc === failedSrc) {
     return (
       <span
         className={`inline-flex items-center justify-center font-bold rounded-lg ${className}`.trim()}
@@ -41,7 +42,8 @@ export default function ProviderIcon({
   }
 
   return (
-    <img
+    <Image
+      unoptimized
       src={effectiveSrc}
       alt={alt}
       width={size}
@@ -53,7 +55,7 @@ export default function ProviderIcon({
         const m = effectiveSrc.match(/^\/providers\/([^/]+)\.png$/i);
         if (m) markProviderIconMissing(m[1]);
         if (providerId) markProviderIconMissing(providerId);
-        setErrored(true);
+        setFailedSrc(effectiveSrc);
       }}
     />
   );

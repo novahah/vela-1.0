@@ -6,10 +6,11 @@ let expiresAt = 0;
 export function releaseInfo(currentVersion, release) {
   const tag = release?.tag_name;
   const match = typeof tag === "string" && stableTag.exec(tag);
+  const currentTag = typeof currentVersion === "string" && stableTag.exec(currentVersion);
   const result = { currentVersion, latestVersion: null, hasUpdate: false };
-  if (!match || release.draft !== false || release.prerelease !== false || !stableTag.test(currentVersion)) return result;
+  if (!match || release.draft !== false || release.prerelease !== false || !currentTag) return result;
   result.latestVersion = match[1];
-  const current = currentVersion.split(".").map(Number);
+  const current = currentTag[1].split(".").map(Number);
   const latest = match[1].split(".").map(Number);
   const diff = latest.findIndex((n, i) => n !== current[i]);
   if (diff !== -1 && latest[diff] > current[diff]) {

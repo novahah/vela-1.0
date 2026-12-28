@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect } from "react";
 import PropTypes from "prop-types";
 import {
   AreaChart,
@@ -30,28 +30,28 @@ const VIEW_CONFIG = {
 };
 
 export default function UsageChart({ period = "7d" }) {
-  const [data, setData] = useState([]);
-  const [loading, setLoading] = useState(true);
   const [viewMode, setViewMode] = useState("tokens");
-
-  const fetchData = useCallback(async () => {
-    setLoading(true);
-    try {
-      const res = await fetch(`/api/usage/chart?period=${period}`);
-      if (res.ok) {
-        const json = await res.json();
-        setData(json);
-      }
-    } catch (e) {
-      console.error("Failed to fetch chart data:", e);
-    } finally {
-      setLoading(false);
-    }
-  }, [period]);
+  const [result, setResult] = useState(null);
+  const loading = result?.period !== period;
+  const data = loading ? [] : result.data;
 
   useEffect(() => {
+    let cancelled = false;
+    async function fetchData() {
+      try {
+        const res = await fetch(`/api/usage/chart?period=${period}`);
+        const rows = res.ok ? await res.json() : [];
+        if (!cancelled) setResult({ period, data: rows });
+      } catch (e) {
+        if (cancelled) return;
+        console.error("Failed to fetch chart data:", e);
+        setResult({ period, data: [] });
+      }
+    }
+
     fetchData();
-  }, [fetchData]);
+    return () => { cancelled = true; };
+  }, [period]);
 
   const cfg = VIEW_CONFIG[viewMode];
   const hasData = data.some((d) => (d[cfg.dataKey] || 0) > 0);

@@ -143,7 +143,7 @@ describe("openaiToClaudeRequest", () => {
 
     it("maps string tool_choice values", () => {
       expect(choiceOf("auto")).toEqual({ type: "auto" });
-      expect(choiceOf("none")).toEqual({ type: "auto" });
+      expect(choiceOf("none")).toEqual({ type: "none" });
       expect(choiceOf("required")).toEqual({ type: "any" });
     });
 
@@ -266,7 +266,10 @@ describe("openaiToClaudeResponse", () => {
       }]
     };
 
-    const result = openaiToClaudeResponse(chunk, state);
+    // The translator sanitizes buffered arguments only once the call finishes.
+    const start = openaiToClaudeResponse(chunk, state);
+    expect(start.some(event => event.delta?.type === "input_json_delta")).toBe(false);
+    const result = openaiToClaudeResponse({ choices: [{ delta: {}, finish_reason: "tool_calls" }] }, state);
     const inputDelta = result.find(event => event.delta?.type === "input_json_delta");
 
     expect(inputDelta).toBeDefined();

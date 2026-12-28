@@ -1,4 +1,4 @@
-# Vela 1.0.1
+# Vela 1.0.3
 
 Vela là cổng AI cá nhân chạy trên máy của bạn. Quản lý kết nối, xem hạn mức và gán hướng dẫn Markdown riêng cho từng mô hình trong một giao diện tiếng Việt.
 

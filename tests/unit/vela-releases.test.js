@@ -13,7 +13,19 @@ afterEach(() => {
 });
 
 describe("Vela GitHub release notifications", () => {
+  it("reports the same package version for the gateway, CLI, dashboard and tests", async () => {
+    const [{ default: app }, { default: cli }, { default: tests }, { APP_CONFIG }] = await Promise.all([
+      import("../../package.json"), import("../../cli/package.json"), import("../package.json"), import("@/shared/constants/config.js"),
+    ]);
+    const response = await GET(makeRequest({ host: "localhost" }));
+    expect([cli.version, tests.version, APP_CONFIG.version, (await response.json()).currentVersion])
+      .toEqual(Array(4).fill(app.version));
+  });
+
   it.each([
+    ["1.0.1", "v1.0.3", true], ["1.0.2", "v1.0.3", true], ["1.0.3", "v1.0.3", false],
+    ["1.0.1", "v1.0.2", true], ["1.0.2", "v1.0.2", false], ["1.0.2", "v1.0.1", false],
+    ["v1.0.0", "v1.1.0", true], ["v2.0.0", "1.99.0", false], ["v1.0.1", "1.0.1", false],
     ["1.0.0", "v1.0.1", true], ["1.0.1", "v1.0.1", false], ["1.0.9", "1.0.10", true],
     ["1.10.0", "v1.9.20", false], ["1.0.1", "v2.0.0", true], ["1.0.1", "v1.1.0", true],
   ])("compares %s with %s numerically", (current, tag, expected) => {

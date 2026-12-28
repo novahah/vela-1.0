@@ -20,11 +20,19 @@ describe("Codex settings refresh", () => {
     expect(cardSource).toContain("setCustomBaseUrl(baseUrl);");
   });
 
-  it("keeps an unmatched active URL in the custom endpoint slot", async () => {
-    const selectorSource = await readSource("../../src/app/(dashboard)/dashboard/cli-tools/components/BaseUrlSelect.js");
+  it("adopts and displays an unmatched active endpoint without resetting manual selections", async () => {
+    const [cardSource, selectorSource] = await Promise.all([
+      readSource("../../src/app/(dashboard)/dashboard/cli-tools/components/CodexToolCard.js"),
+      readSource("../../src/app/(dashboard)/dashboard/cli-tools/components/BaseUrlSelect.js"),
+    ]);
 
-    expect(selectorSource).toContain("if (current) {");
-    expect(selectorSource).toContain("setCustomInput(current);");
-    expect(selectorSource).toContain("onChange(current);");
+    expect(cardSource).toContain("currentUrl={currentBaseUrl}");
+    expect(cardSource).toContain("onChange={setCustomBaseUrl}");
+    expect(selectorSource).toContain("const desired = normalizeUrl(currentUrl, withV1)");
+    expect(selectorSource).toContain("appliedCurrentUrlRef.current === desired");
+    expect(selectorSource).toContain("appliedCurrentUrlRef.current = desired");
+    expect(selectorSource).toContain("onChange(match ? match.url : desired)");
+    expect(selectorSource).toContain("const displayValue = selected?.label || value ||");
+    expect(selectorSource).toContain(">{displayValue}</span>");
   });
 });

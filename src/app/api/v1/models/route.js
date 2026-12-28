@@ -657,11 +657,12 @@ export async function buildModelsList(kindFilter, options = {}) {
       const scheduled = globalThis.__routerModelSync && supportsLiveCatalog(conn);
       const liveResolver = !listed || scheduled ? null : LIVE_MODEL_RESOLVERS[providerId];
       const saved = savedModels[providerId];
-      if ((saved?.length || liveResolver) && !hasExplicitEnabledModels) {
+      // An explicit selection controls IDs, not the kind or limits of saved rows.
+      if (saved?.length || (liveResolver && !hasExplicitEnabledModels)) {
         try {
           const live = saved?.length ? { models: saved } : await liveResolver(conn);
           if (live?.models?.length) {
-            rawModelIds = live.models.map((m) => m.id);
+            if (!hasExplicitEnabledModels) rawModelIds = live.models.map((m) => m.id);
             liveModelKindById = new Map(
               live.models
                 .filter((m) => m?.id)
@@ -680,10 +681,8 @@ export async function buildModelsList(kindFilter, options = {}) {
         }
       }
 
-      // Enabled IDs may be prefixed. Check saved metadata even when discovery
-      // is skipped, before merging explicitly registered models and aliases.
+      // Check both catalogs before stripping a prefix from an enabled ID.
       const catalogById = new Map(providerModels.map((model) => [model.id, model]));
-      for (const model of saved || []) catalogById.set(model.id, model);
       const configuredIds = rawModelIds
         .map((modelId) => {
           if (liveById.has(modelId) || catalogById.has(modelId)) return modelId;

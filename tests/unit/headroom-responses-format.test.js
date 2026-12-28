@@ -7,20 +7,17 @@ import { compressWithHeadroom } from "../../open-sse/rtk/headroom.js";
 
 describe("compressWithHeadroom openai-responses format (#1998)", () => {
   afterEach(() => {
-    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   });
 
   it("keeps body.input in Responses format after compressing an openai-responses request", async () => {
     // Headroom always returns compressed OpenAI-style messages.
-    global.fetch = vi.fn(async () => ({
-      ok: true,
-      json: async () => ({
-        messages: [{ role: "user", content: "compressed text" }],
-        tokens_before: 100,
-        tokens_after: 90,
-        tokens_saved: 10,
-      }),
-    }));
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({
+      messages: [{ role: "user", content: "compressed text" }],
+      tokens_before: 100,
+      tokens_after: 90,
+      tokens_saved: 10,
+    })));
 
     const body = {
       input: [
@@ -48,14 +45,13 @@ describe("compressWithHeadroom openai-responses format (#1998)", () => {
     expect(typeof body.input[0].content).not.toBe("string");
   });
 
-  it("skips Responses tool/reasoning history instead of collapsing it into a message (#2132)", async () => {
-    global.fetch = vi.fn(async () => ({
-      ok: true,
-      json: async () => ({
-        messages: [{ role: "user", content: "compressed tool history" }],
-        tokens_saved: 10,
-      }),
-    }));
+  it.each([true, false])("sends only tool output text and preserves protocol items (valid reply: %s)", async (valid) => {
+    const fetch = vi.fn(async (_url, init) => {
+      const [tool] = JSON.parse(init.body).messages;
+      return Response.json({ messages: [valid ? { ...tool, content: "ok" }
+        : { role: "user", content: "malformed reply" }], tokens_saved: 10 });
+    });
+    vi.stubGlobal("fetch", fetch);
 
     const input = [
       {
@@ -72,7 +68,7 @@ describe("compressWithHeadroom openai-responses format (#1998)", () => {
       {
         type: "function_call_output",
         call_id: "call_apply_patch_123",
-        output: "ok",
+        output: "old result to compress",
       },
       {
         type: "reasoning",
@@ -99,9 +95,17 @@ describe("compressWithHeadroom openai-responses format (#1998)", () => {
       diagnostics,
     });
 
-    expect(data).toBeNull();
-    expect(global.fetch).not.toHaveBeenCalled();
-    expect(body.input).toEqual(input);
-    expect(diagnostics.reason).toBe("skipped: openai-responses tool/reasoning input is not safe to compress");
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(JSON.parse(fetch.mock.calls[0][1].body).messages).toEqual([
+      { role: "tool", tool_call_id: "headroom-tool-0", content: input[2].output },
+    ]);
+    if (valid) {
+      expect(data.tokens_saved).toBe(10);
+      expect(body.input).toEqual(input.map((item, index) => index === 2 ? { ...item, output: "ok" } : item));
+    } else {
+      expect(data).toBeNull();
+      expect(body.input).toEqual(input);
+      expect(diagnostics.reason).toMatch(/tool-output IDs/);
+    }
   });
 });

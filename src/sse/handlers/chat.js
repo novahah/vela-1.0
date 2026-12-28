@@ -21,7 +21,7 @@ import { appendPxpipeEvent } from "@/lib/pxpipe/events.js";
 import { errorResponse, unavailableResponse } from "open-sse/utils/error.js";
 import { classifyClaudeError } from "open-sse/utils/claudeCloaking.js";
 import { upstreamResponseHeaders } from "open-sse/utils/upstreamHeaders.js";
-import { handleComboChat, handleFusionChat, detectRequiredCapabilities } from "open-sse/services/combo.js";
+import { handleComboChat, handleFusionChat, routingCapabilities } from "open-sse/services/combo.js";
 import {
   augmentModelsWithCapacityAdapter, withCapacityAdapterStripping, getActiveAdapterStrategy,
   createCapabilityRanker, CAPABILITY_TIER,
@@ -150,7 +150,7 @@ async function dispatchChat(body, modelStr, comboModels, contextMarker, context)
 
   // Single model request — may still switch to a capacity-adapter model if the
   // target lacks a capability the request needs (e.g. no vision, request has an image).
-  const requiredCapabilities = detectRequiredCapabilities(body);
+  const requiredCapabilities = routingCapabilities(body);
   const soloAugmented = await filterAdapterModels(keyAccess, augmentModelsWithCapacityAdapter([modelStr], requiredCapabilities, settings), [modelStr]);
   if (soloAugmented.length > 1) {
     const adapterAdded = soloAugmented.filter((m) => m !== modelStr);
@@ -181,7 +181,7 @@ async function handleChatCombo(body, modelStr, comboModels, context) {
 
   const comboCfg = settings.comboStrategies?.[modelStr] || {};
   const comboStrategy = comboCfg.fallbackStrategy || settings.comboStrategy || "fallback";
-  const required = detectRequiredCapabilities(body);
+  const required = routingCapabilities(body);
   let comboLookup = context.comboLookup;
   if (!comboLookup && required.size && members.some((m) => !m.includes("/"))) {
     comboLookup = Object.fromEntries((await getCombos()).map((c) => [c.name, c.models]));

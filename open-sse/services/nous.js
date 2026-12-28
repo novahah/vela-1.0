@@ -41,7 +41,7 @@ const isZeroPrice = (value) =>
  * The live endpoint also returns embedding and image-only entries, which are
  * not valid chat models and must not be offered by the LLM route.
  */
-export function normalizeNousModels(payload) {
+export function normalizeNousModels(payload, { includePricing = false } = {}) {
   return getRawModels(payload)
     .filter(isTextCapable)
     .map((model) => {
@@ -61,6 +61,8 @@ export function normalizeNousModels(payload) {
         ...(contextLength ? { contextLength } : {}),
         ...(maxOutputTokens ? { maxOutputTokens } : {}),
         ...(model.description ? { description: model.description } : {}),
+        // The sync layer still needs to distinguish free, paid and unknown rows.
+        ...(includePricing && { isFree: model.isFree, tier: model.tier, pricing: model.pricing }),
       };
     })
     .filter(Boolean)

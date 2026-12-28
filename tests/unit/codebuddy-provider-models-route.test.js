@@ -1,23 +1,24 @@
-import fs from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const db = vi.hoisted(() => ({ connection: null }));
-vi.mock("@/lib/localDb", () => ({
-  getProviderConnections: async () => [db.connection],
-  getCombos: async () => [],
-  getCustomModels: async () => [],
-  getModelAliases: async () => ({}),
+const db = vi.hoisted(() => ({ connection: null, catalogs: new Map() }));
+vi.mock("@/lib/db/repos/connectionsRepo.js", () => ({
+  getProviderConnections: async ({ provider }) => provider === db.connection.provider ? [db.connection] : [],
+  readProviderCatalogs: async () => db.catalogs,
+  saveProviderCatalog: async (conn, entry) => {
+    db.catalogs.set(conn.provider, structuredClone(entry));
+    return true;
+  },
 }));
-vi.mock("@/lib/disabledModelsDb", () => ({ getDisabledModels: async () => ({}) }));
+vi.mock("@/lib/network/connectionProxy", () => ({ resolveConnectionProxyConfig: async () => ({}) }));
 vi.mock("@/models", () => ({
   getProviderConnectionById: async (id) => (id === db.connection?.id ? db.connection : null),
 }));
 
-const { GET } = await import("../../src/app/api/providers/[id]/models/route.js");
+const { GET, POST } = await import("../../src/app/api/providers/[id]/models/route.js");
 const { clearCodeBuddyModelCache } = await import("../../open-sse/services/codebuddyModels.js");
 const { setProviderCapsSource } = await import("../../open-sse/providers/capabilities.js");
 const { setProviderThinkingLevelsSource } = await import("../../open-sse/providers/thinkingLevels.js");
-const { LIVE_CATALOG_PROVIDERS } = await import("../../src/shared/utils/selectableModels.js");
+
 
 const liveModels = [{
   id: "minimax-m4",
@@ -33,6 +34,7 @@ const liveModels = [{
 
 beforeEach(() => {
   clearCodeBuddyModelCache();
+  db.catalogs.clear();
   db.connection = {
     id: "cb-conn-1",
     provider: "codebuddy-cn",
@@ -54,13 +56,23 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+async function list(handler) {
+  const { id } = db.connection;
+  const req = new Request(`http://localhost/api/providers/${id}/models`, {
+    method: handler === POST ? "POST" : "GET",
+  });
+  return handler(req, { params: Promise.resolve({ id }) });
+}
+
 describe("CodeBuddy dashboard live catalog", () => {
   it("serves the live catalog through the provider-models route with caps and levels", async () => {
-    const res = await GET(new Request("http://localhost/api/providers/cb-conn-1/models"), {
-      params: Promise.resolve({ id: "cb-conn-1" }),
-    });
+    const res = await list(GET);
     expect(res.status).toBe(200);
     const data = await res.json();
+    expect(data.syncedAt).toEqual(expect.any(Number));
+    expect(db.catalogs.get("codebuddy-cn").metadata[0].caps.maxOutput).toBe(222000);
+    expect(await (await list(GET)).json()).toEqual(data);
+    expect(global.fetch).toHaveBeenCalledTimes(1);
     const model = data.models.find((entry) => entry.id === "minimax-m4");
     expect(model).toMatchObject({
       id: "minimax-m4",
@@ -74,22 +86,23 @@ describe("CodeBuddy dashboard live catalog", () => {
 
   it("returns an empty list with a warning on upstream failure so callers keep static rows", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response("boom", { status: 503 })));
-    const res = await GET(new Request("http://localhost/api/providers/cb-conn-1/models"), {
-      params: Promise.resolve({ id: "cb-conn-1" }),
-    });
+    const res = await list(POST);
     expect(res.status).toBe(200);
     const data = await res.json();
     expect(data.models).toEqual([]);
     expect(data.warning).toMatch(/CodeBuddy returned no models/i);
   });
 
-  it("registers both CodeBuddy providers in the shared and provider-page live catalog lists", () => {
-    expect(LIVE_CATALOG_PROVIDERS).toEqual(expect.arrayContaining(["codebuddy-cn", "codebuddy-intl"]));
-    const pageSource = fs.readFileSync(
-      new URL("../../src/app/(dashboard)/dashboard/providers/[id]/page.js", import.meta.url),
-      "utf-8"
-    );
-    expect(pageSource).toContain('"codebuddy-cn"');
-    expect(pageSource).toContain('"codebuddy-intl"');
+  it.each([
+    ["codebuddy-cn", "https://copilot.tencent.com/v3/config"],
+    ["codebuddy-intl", "https://www.codebuddy.ai/v3/config"],
+  ])("refreshes %s from its own catalog and reuses the saved rows", async (provider, url) => {
+    db.connection.provider = provider;
+    const refreshed = await (await list(POST)).json();
+    expect(global.fetch).toHaveBeenCalledWith(url, expect.any(Object));
+    expect(refreshed).toMatchObject({ provider, syncedAt: expect.any(Number) });
+    expect(refreshed.models.map(({ id }) => id)).toContain("minimax-m4");
+    expect(await (await list(GET)).json()).toEqual(refreshed);
+    expect(global.fetch).toHaveBeenCalledTimes(1);
   });
 });

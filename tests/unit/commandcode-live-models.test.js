@@ -7,6 +7,8 @@ import os from "node:os";
 import path from "node:path";
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from "vitest";
 
+vi.mock("@/lib/disabledModelsDb", () => ({ getDisabledModels: async () => ({ oc: ["*"] }) }));
+
 const CATALOG_URL = "https://api.commandcode.ai/provider/v1/models?view=client";
 
 const stub = vi.hoisted(() => ({ mode: "ok", calls: [] }));
@@ -44,7 +46,8 @@ stub.catalog = {
   ],
 };
 
-beforeEach(() => {
+beforeEach(async () => {
+  await deleteProviderConnectionsByProvider("commandcode");
   stub.mode = "ok";
   stub.calls.length = 0;
   // Install AFTER the route import: open-sse/utils/proxyFetch.js assigns
@@ -64,14 +67,14 @@ afterEach(() => {
 
 // Imports must be dynamic so DATA_DIR is set before the DB layer loads.
 const originalDataDir = process.env.DATA_DIR;
-let GET;
-let createProviderConnection;
+let GET, POST;
+let createProviderConnection, deleteProviderConnectionsByProvider;
 
 beforeAll(async () => {
   process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "9router-commandcode-live-"));
   vi.resetModules();
-  ({ GET } = await import("@/app/api/providers/[id]/models/route.js"));
-  ({ createProviderConnection } = await import("@/models/index.js"));
+  ({ GET, POST } = await import("@/app/api/providers/[id]/models/route.js"));
+  ({ createProviderConnection, deleteProviderConnectionsByProvider } = await import("@/models/index.js"));
 });
 
 afterAll(() => {
@@ -95,15 +98,17 @@ async function seedCommandCode(n) {
   });
 }
 
-async function getModels(connectionId) {
-  const req = new Request(`http://localhost/api/providers/${connectionId}/models`);
-  return GET(req, { params: Promise.resolve({ id: connectionId }) });
+async function getModels(connectionId, handler = GET) {
+  const req = new Request(`http://localhost/api/providers/${connectionId}/models`, {
+    method: handler === POST ? "POST" : "GET",
+  });
+  return handler(req, { params: Promise.resolve({ id: connectionId }) });
 }
 
 describe("CommandCode catalog — live models reach the dashboard", () => {
   it("returns the vendor catalog with display copy and capability flags", async () => {
     const conn = await seedCommandCode("m1");
-    const res = await getModels(conn.id);
+    const res = await getModels(conn.id, POST);
     expect(res.status).toBe(200);
 
     const data = await res.json();
@@ -128,19 +133,21 @@ describe("CommandCode catalog — live models reach the dashboard", () => {
 
   it("drops hidden aliases the vendor CLI keeps out of its picker", async () => {
     const conn = await seedCommandCode("m2");
-    const data = await (await getModels(conn.id)).json();
+    const data = await (await getModels(conn.id, POST)).json();
+    expect(data.models.map(({ id }) => id)).toContain("claude-sonnet-5-5");
     expect(data.models.some((m) => m.id === "stealth/glyph-cluster:free")).toBe(false);
   });
 
   it("identifies as the CommandCode CLI and never leaks the connection key", async () => {
     const conn = await seedCommandCode("m3");
-    const res = await getModels(conn.id);
+    const res = await getModels(conn.id, POST);
     const data = await res.json();
 
     expect(stub.calls).toHaveLength(1);
     expect(stub.calls[0].url).toBe(CATALOG_URL);
     expect(stub.calls[0].headers["x-command-code-version"]).toBeTruthy();
     expect(stub.calls[0].headers["x-cli-surface"]).toBe("cli");
+    expect(JSON.stringify(stub.calls)).not.toContain(conn.apiKey);
 
     expect(JSON.stringify(data)).not.toContain(conn.apiKey);
     expect(JSON.stringify(data)).not.toContain("user_live");
@@ -148,15 +155,16 @@ describe("CommandCode catalog — live models reach the dashboard", () => {
 });
 
 describe("CommandCode catalog — failure handling", () => {
-  it("surfaces the upstream status instead of crashing", async () => {
+  it("warns and returns static models when the initial sync fails", async () => {
     stub.mode = "error";
     const conn = await seedCommandCode("e1");
-    const res = await getModels(conn.id);
+    const res = await getModels(conn.id, POST);
     // The resolver falls back to the static catalog rather than failing the request.
     expect(res.status).toBe(200);
     const data = await res.json();
     expect(data.warning).toMatch(/no live models/i);
-    expect(data.models.length).toBeGreaterThan(0);
+    expect(data.models.map(({ id }) => id)).toContain("deepseek/deepseek-v4-pro");
+    expect(data.syncedAt).toBeUndefined();
   });
 
   it("404s for an unknown connection", async () => {
@@ -165,12 +173,19 @@ describe("CommandCode catalog — failure handling", () => {
   });
 });
 
-describe("GET /v1/models — the gateway advertises the live catalog", () => {
-  it("replaces the static registry list for the cmc alias", async () => {
+describe("CommandCode catalog scope", () => {
+  it("shares saved rows across accounts without publishing paid defaults or refetching", async () => {
     const { buildModelsList } = await import("@/app/api/v1/models/route.js");
-    const ids = (await buildModelsList(["llm"])).map((m) => m.id);
-    expect(ids).toContain("cmc/claude-sonnet-5-5");
-    expect(ids).toContain("cmc/deepseek/deepseek-v4.1-flash-fast");
-    expect(ids).not.toContain("cmc/stealth/glyph-cluster:free");
+    const first = await seedCommandCode("shared-a");
+    const second = await seedCommandCode("shared-b");
+    const saved = await (await getModels(first.id, POST)).json();
+    expect(saved.syncedAt).toEqual(expect.any(Number));
+    expect(saved.models.map(({ id }) => id)).toEqual([
+      "claude-sonnet-5-5", "deepseek/deepseek-v4.1-flash-fast",
+    ]);
+    expect(await (await getModels(second.id)).json()).toEqual({ ...saved, connectionId: second.id });
+    const ids = (await buildModelsList(["llm"])).map(({ id }) => id);
+    expect(ids.some((id) => /^(cmc|commandcode)\//.test(id))).toBe(false);
+    expect(stub.calls).toHaveLength(1);
   });
 });

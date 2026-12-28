@@ -11,18 +11,18 @@ import { FORMATS } from "../formats.js";
 import { ROLE, OPENAI_BLOCK, CLAUDE_BLOCK } from "../schema/index.js";
 import { DEFAULT_MIN_TOKENS } from "../../config/runtimeConfig.js";
 
-function extractContent(content) {
-  if (typeof content === "string") return content;
-  if (Array.isArray(content)) {
-    return content
-      .filter(part => {
-        if (!part || typeof part !== "object") return false;
-        return part.type === OPENAI_BLOCK.TEXT && typeof part.text === "string";
-      })
-      .map(part => part.text || "")
-      .join("");
+function textForPart(part) {
+  if (part?.type === OPENAI_BLOCK.TEXT && typeof part.text === "string") return part.text;
+  // Both Cursor chat encoders use text. The protobuf image variant is for MCP results only.
+  if (part?.type === OPENAI_BLOCK.IMAGE_URL || part?.type === OPENAI_BLOCK.IMAGE) {
+    return "[image omitted: Cursor chat does not support image input]";
   }
   return "";
+}
+
+function extractContent(content) {
+  if (typeof content === "string") return content;
+  return Array.isArray(content) ? content.map(textForPart).join("") : "";
 }
 
 function sanitizeToolResultText(text) {
@@ -106,12 +106,6 @@ function convertMessages(messages) {
         const parts = [];
         for (const block of msg.content) {
           if (!block || typeof block !== "object") continue;
-          if (block.type === CLAUDE_BLOCK.TEXT) {
-            if (typeof block.text === "string") {
-              parts.push(block.text || "");
-            }
-            continue;
-          }
           if (block.type === CLAUDE_BLOCK.TOOL_RESULT) {
             const toolCallId = block.tool_use_id || "";
             const toolMeta =
@@ -120,6 +114,8 @@ function convertMessages(messages) {
             const toolName = toolMeta?.name || "tool";
             const toolContent = extractContent(block.content);
             parts.push(buildToolResultBlock(toolName, toolCallId, toolContent));
+          } else {
+            parts.push(textForPart(block));
           }
         }
         const joined = parts.filter(Boolean).join("\n");
@@ -173,12 +169,17 @@ export function openaiToCursorRequest(model, body, stream, credentials) {
   const messages = convertMessages(body.messages || []);
 
   // Strip fields irrelevant to Cursor (OpenAI/Anthropic-specific)
-  const { user, metadata, tool_choice, stream_options, system, ...rest } = body;
+  const {
+    user, metadata, tool_choice, stream_options, system,
+    max_completion_tokens, max_tokens, max_output_tokens, ...rest
+  } = body;
+  const maxTokens = [max_completion_tokens, max_tokens, max_output_tokens]
+    .find(value => Number.isSafeInteger(value) && value > 0) ?? DEFAULT_MIN_TOKENS;
 
   return {
     ...rest,
     messages,
-    max_tokens: DEFAULT_MIN_TOKENS
+    max_tokens: maxTokens
   };
 }
 

@@ -2,16 +2,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const db = vi.hoisted(() => ({
   getCustomModels: vi.fn(async () => []),
-  getProviderNodes: vi.fn(async () => []),
+  readProviderCatalogs: vi.fn(),
   getProviderConnections: vi.fn(async () => []),
   getCombos: vi.fn(async () => []),
   getModelAliases: vi.fn(async () => ({})),
 }));
 
-vi.mock("@/lib/db/index.js", () => db);
+vi.mock("@/lib/db/repos/connectionsRepo.js", () => ({ readProviderCatalogs: db.readProviderCatalogs }));
+vi.mock("@/lib/network/connectionProxy", () => ({ resolveConnectionProxyConfig: async () => ({}) }));
 vi.mock("@/lib/localDb", () => db);
-vi.mock("@/lib/disabledModelsDb", () => ({ getDisabledModels: vi.fn(async () => ({})) }));
+vi.mock("@/lib/disabledModelsDb", () => ({ getDisabledModels: async () => ({ oc: ["*"] }) }));
 
+const { discoverConnectionModels } = await import("@/lib/modelCatalog/discovery.js");
 const { buildModelsList } = await import("../../src/app/api/v1/models/route.js");
 const { clearCodeBuddyModelCache } = await import("../../open-sse/services/codebuddyModels.js");
 const { setProviderCapsSource } = await import("../../open-sse/providers/capabilities.js");
@@ -49,7 +51,7 @@ const liveModels = [
   },
 ];
 
-describe("CodeBuddy live catalog in /v1/models", () => {
+describe("CodeBuddy saved catalog in /v1/models", () => {
   beforeEach(() => {
     clearCodeBuddyModelCache();
     db.getProviderConnections.mockResolvedValue([{
@@ -73,8 +75,17 @@ describe("CodeBuddy live catalog in /v1/models", () => {
     vi.unstubAllGlobals();
   });
 
-  it("publishes the live limits, capabilities and thinking levels", async () => {
+  it("preserves live limits and thinking levels for saved targets without listing plan defaults", async () => {
+    const [conn] = await db.getProviderConnections();
+    const catalog = await discoverConnectionModels(conn);
+    const ids = catalog.models.map(({ id }) => id);
+    expect(ids).toContain("minimax-m3");
+    expect(ids).not.toContain("glm-5.0");
+    db.readProviderCatalogs.mockResolvedValue(new Map([[conn.provider, catalog]]));
+    expect(await buildModelsList(["llm"])).toEqual([]);
+    db.getModelAliases.mockResolvedValueOnce({ current: "cbcn/minimax-m4", preview: "cbcn/future-model" });
     const models = await buildModelsList(["llm"]);
+    expect(global.fetch).toHaveBeenCalledTimes(1);
     const minimax = models.find((model) => model.id === "cbcn/minimax-m4");
 
     expect(minimax).toMatchObject({
@@ -97,7 +108,8 @@ describe("CodeBuddy live catalog in /v1/models", () => {
       max_completion_tokens: 33000,
       thinking_levels: ["low", "max"],
     });
-    expect(models.find((model) => model.id === "cbcn/glm-5.0")).toBeUndefined();
-    expect(models.find((model) => model.id === "cbcn/minimax-m3")).toBeTruthy();
+    expect(models.find(({ id }) => id === "current")).toEqual({ ...minimax, id: "current" });
+    expect(models.find(({ id }) => id === "preview")).toEqual({ ...future, id: "preview" });
+    expect(models).toHaveLength(4);
   });
 });

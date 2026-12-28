@@ -213,7 +213,8 @@ describe("/v1/models routes filter by key", () => {
   it("unrestricted sees the full catalog; restricted keys see only their entries", async () => {
     const all = await list("sk-open");
     expect(all).toContain("Main");
-    const someModel = all.find((id) => id.startsWith("openai/"));
+    // Vela exposes free models (not unconfigured paid OpenAI) in the default catalog.
+    const someModel = all.find((id) => id.startsWith("oc/"));
     expect(someModel).toBeTruthy();
     fx.keys["sk-mix"] = { id: "x", name: "mix", isActive: true, access: { restricted: true, allow: ["Main", someModel.toUpperCase()] } };
     expect(await list("sk-mix")).toEqual(["Main", someModel]);

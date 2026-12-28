@@ -3,6 +3,10 @@ import { DefaultExecutor } from "./default.js";
 import { resolveSessionId } from "../utils/sessionManager.js";
 import { getModelTargetFormat } from "../config/providerModels.js";
 import { FORMATS } from "../translator/formats.js";
+import { isDeepSeekModel } from "../providers/models/helpers.js";
+import { RESPONSES_ITEM, ROLE } from "../translator/schema/index.js";
+import { extractThinking } from "../translator/concerns/thinkingUnified.js";
+import { openaiToOpenAIResponsesRequest } from "../translator/request/openai-responses.js";
 import {
   normalizeResponsesInput,
   clampResponsesCallId,
@@ -81,33 +85,65 @@ function normalizeResponsesTools(body) {
   }
 }
 
-// Last line of defense for native Responses clients (sourceFormat === targetFormat
-// skips translation): coerce items in place so malformed tool payloads 400 here
-// with a clear shape instead of upstream as InputValidationError.
-function sanitizeResponsesItems(body) {
+// Responses associates a reasoning item with the following assistant message or
+// group of parallel calls. Never replay a foreign store=false ID or encrypted blob.
+function replayDeepSeekReasoning(items) {
+  const input = [];
+  let summary = [];
+  let inCalls = false;
+  for (const item of items) {
+    if (item?.type === RESPONSES_ITEM.REASONING) {
+      for (const parts of [item.summary, item.content]) {
+        if (!Array.isArray(parts)) continue;
+        const text = parts.filter(part => typeof part?.text === "string" && part.text.trim());
+        if (!text.length) continue;
+        for (const part of text) summary.push({ type: RESPONSES_ITEM.SUMMARY_TEXT, text: part.text });
+        break;
+      }
+      continue;
+    }
+    const call = item?.type === RESPONSES_ITEM.FUNCTION_CALL || item?.type === RESPONSES_ITEM.CUSTOM_TOOL_CALL;
+    const assistant = item?.role === ROLE.ASSISTANT && (!item.type || item.type === RESPONSES_ITEM.MESSAGE);
+    if (assistant || (call && (!inCalls || summary.length))) {
+      if (!summary.length) summary.push({ type: RESPONSES_ITEM.SUMMARY_TEXT, text: "." });
+      input.push({ type: RESPONSES_ITEM.REASONING, summary });
+    }
+    summary = [];
+    inCalls = call;
+    input.push(item);
+  }
+  return input;
+}
+
+// Sanitize first: a rejected nameless call must not leave a detached placeholder.
+function sanitizeResponsesItems(body, model) {
   if (!Array.isArray(body.input)) return;
+  // Stateless clients can replay a reasoning-bearing turn without repeating effort.
+  const intent = extractThinking(body);
+  const replay = isDeepSeekModel(model) && (intent
+    ? intent.mode !== "none"
+    : body.input.some(item => item?.type === RESPONSES_ITEM.REASONING));
   body.input = body.input.filter((item) => {
     if (!item || typeof item !== "object" || Array.isArray(item)) return true;
-    // Strip prior-turn reasoning items: Muse Spark contributor models route to
-    // an upstream Console backend where encrypted_content cannot be validated across
-    // rotated accounts or sessions, causing 400 "reasoning encrypted_content was not issued to this caller".
-    if (item.type === "reasoning") return false;
+    // Other backends (notably Muse Spark) reject reasoning from rotated sessions.
+    if (item.type === RESPONSES_ITEM.REASONING) return replay;
     delete item.encrypted_content;
     delete item.reasoning_encrypted_content;
-    if (item.type === "function_call") {
+    if (item.type === RESPONSES_ITEM.FUNCTION_CALL) {
       if (!item.name || typeof item.name !== "string" || item.name.trim() === "") return false;
       item.name = item.name.trim().slice(0, MAX_TOOL_NAME_LEN);
       item.call_id = clampResponsesCallId(item.call_id);
       item.arguments = coerceResponsesArguments(item.arguments);
       return true;
     }
-    if (item.type === "function_call_output") {
+    if (item.type === RESPONSES_ITEM.FUNCTION_CALL_OUTPUT) {
       item.call_id = clampResponsesCallId(item.call_id);
       item.output = coerceResponsesOutput(item.output);
       return true;
     }
     return true;
   });
+  if (replay) body.input = replayDeepSeekReasoning(body.input);
 }
 
 export class OpenCodeGoExecutor extends DefaultExecutor {
@@ -116,8 +152,10 @@ export class OpenCodeGoExecutor extends DefaultExecutor {
   }
 
   buildUrl(model, stream, urlIndex = 0, credentials = null) {
-    // Muse Spark lives on /responses even when a stale runtimeTransport leaks in.
     if (isResponsesModel(model)) return RESPONSES_BASE_URL;
+    if (credentials?.runtimeTransport?.format === FORMATS.OPENAI_RESPONSES) {
+      return credentials.runtimeTransport.baseUrl || RESPONSES_BASE_URL;
+    }
     return super.buildUrl(model, stream, urlIndex, credentials);
   }
 
@@ -156,8 +194,19 @@ export class OpenCodeGoExecutor extends DefaultExecutor {
   }
 
   transformRequest(model, body, stream, credentials) {
-    const out = super.transformRequest(model, body);
-    if (!isResponsesModel(model || body?.model)) return out;
+    const responses = isResponsesModel(model || body?.model)
+      || credentials?.runtimeTransport?.format === FORMATS.OPENAI_RESPONSES;
+    if (!responses || !body || typeof body !== "object") {
+      return super.transformRequest(model, body, stream, credentials);
+    }
+    // Also cover direct executor calls that have not passed through chatCore.
+    // Copy nested wire items before the normalizer mutates them on a retry.
+    const wire = body.input == null && Array.isArray(body.messages)
+      ? openaiToOpenAIResponsesRequest(model, body, stream, credentials) : body;
+    const out = super.transformRequest(model, structuredClone(wire), stream, credentials);
+    delete out.messages;
+    delete out.stop;
+    delete out.stream_options;
     const normalized = normalizeResponsesInput(out.input);
     if (normalized) out.input = normalized;
     if (!Array.isArray(out.input) || out.input.length === 0) {
@@ -180,7 +229,7 @@ export class OpenCodeGoExecutor extends DefaultExecutor {
     out.stream = true;
     out.store = false;
     normalizeResponsesTools(out);
-    sanitizeResponsesItems(out);
+    sanitizeResponsesItems(out, model || out.model);
     return out;
   }
 }

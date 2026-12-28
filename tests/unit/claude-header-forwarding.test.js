@@ -5,10 +5,24 @@
  *  - default.js buildHeaders(): static provider defaults + model-gated anthropic-beta
  *  - default.js buildHeaders(): anthropic-compatible non-Anthropic host stripping
  *  - default.js buildHeaders(): anthropic-compatible official host keeps headers
- *  - proxyFetch.js: api.anthropic.com routes through anthropicFetch path
+ *  - proxyFetch.js: non-streaming requests use the shared Undici transport
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+
+// proxyFetch imports Undici directly and replaces global fetch on module load.
+const { transportFetch, gotScraping } = vi.hoisted(() => ({
+  transportFetch: vi.fn(),
+  gotScraping: vi.fn(),
+}));
+vi.mock("undici", () => ({ fetch: transportFetch, Agent: class {}, ProxyAgent: class {} }));
+vi.mock("got-scraping", () => ({ gotScraping }));
+
+const originalFetch = globalThis.fetch;
+afterEach(() => {
+  globalThis.fetch = originalFetch;
+  vi.restoreAllMocks();
+});
 
 // ─── DefaultExecutor.buildHeaders() ──────────────────────────────────────────
 
@@ -261,98 +275,46 @@ describe("DefaultExecutor.buildHeaders() — anthropic-compatible stripping", ()
   });
 });
 
-// ─── proxyFetch anthropicFetch routing ────────────────────────────────────────
-
-describe("proxyAwareFetch — api.anthropic.com routing", () => {
-  afterEach(() => {
-    vi.restoreAllMocks();
+describe("proxyAwareFetch — non-streaming routing", () => {
+  beforeEach(() => {
+    vi.resetModules();
+    transportFetch.mockReset();
+    gotScraping.mockReset();
   });
 
-  it("routes api.anthropic.com to gotScraping (non-streaming) and returns ok response", async () => {
-    // Mock got-scraping before module load
-    vi.doMock("got-scraping", () => {
-      const mockGotScraping = vi.fn().mockResolvedValue({
-        statusCode: 200,
-        statusMessage: "OK",
-        headers: { "content-type": "application/json" },
-        rawBody: Buffer.from(JSON.stringify({ id: "msg_test" })),
-      });
-      mockGotScraping.stream = vi.fn();
-      return { gotScraping: mockGotScraping };
-    });
-
-    vi.resetModules();
+  it.each([
+    "https://api.anthropic.com/v1/messages",
+    "https://openrouter.ai/api/v1/chat/completions",
+  ])("forwards the request to Undici without got-scraping: %s", async (url) => {
     const { proxyAwareFetch } = await import("open-sse/utils/proxyFetch.js");
-    const { gotScraping } = await import("got-scraping");
-
-    const res = await proxyAwareFetch("https://api.anthropic.com/v1/messages", {
+    const options = {
       method: "POST",
-      // No Accept: text/event-stream → non-streaming path
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ model: "claude-3-5-sonnet-20241022", messages: [] }),
-    });
+      body: JSON.stringify({ model: "test-model", messages: [] }),
+    };
+    transportFetch.mockResolvedValueOnce(Response.json({ id: "msg_test" }));
 
-    expect(gotScraping).toHaveBeenCalledOnce();
+    const res = await proxyAwareFetch(url, options);
+
+    expect(transportFetch).toHaveBeenCalledOnce();
+    expect(transportFetch).toHaveBeenCalledWith(url, expect.objectContaining(options));
+    expect(gotScraping).not.toHaveBeenCalled();
     expect(res.ok).toBe(true);
     expect(res.status).toBe(200);
-    const data = await res.json();
-    expect(data.id).toBe("msg_test");
+    expect(await res.json()).toEqual({ id: "msg_test" });
   });
 
-  it("falls back gracefully when got-scraping throws on non-streaming path", async () => {
-    vi.doMock("got-scraping", () => {
-      const fn = vi.fn().mockRejectedValue(new Error("TLS error"));
-      fn.stream = vi.fn();
-      return { gotScraping: fn };
-    });
-
-    const originalFetch = globalThis.fetch;
-    globalThis.fetch = vi.fn().mockResolvedValue({
-      ok: true,
-      status: 200,
-      statusText: "OK",
-      headers: new Headers(),
-      body: null,
-      text: async () => "{}",
-      json: async () => ({}),
-    });
-
-    vi.resetModules();
+  it("propagates a non-retryable transport failure without replaying the POST", async () => {
     const { proxyAwareFetch } = await import("open-sse/utils/proxyFetch.js");
+    const error = new Error("request failed");
+    transportFetch.mockRejectedValueOnce(error);
 
-    const res = await proxyAwareFetch("https://api.anthropic.com/v1/messages", {
+    await expect(proxyAwareFetch("https://api.anthropic.com/v1/messages", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: "{}",
-    });
-
-    expect(res.ok).toBe(true);
-    globalThis.fetch = originalFetch;
-  });
-
-  it("does NOT route non-Anthropic hosts through gotScraping", async () => {
-    const gotScrapingMock = vi.fn();
-    vi.doMock("got-scraping", () => ({ gotScraping: gotScrapingMock }));
-
-    globalThis.fetch = vi.fn().mockResolvedValue({
-      ok: true,
-      status: 200,
-      statusText: "OK",
-      headers: new Headers(),
-      body: null,
-      text: async () => "{}",
-      json: async () => ({}),
-    });
-
-    vi.resetModules();
-    const { proxyAwareFetch } = await import("open-sse/utils/proxyFetch.js");
-
-    await proxyAwareFetch("https://openrouter.ai/api/v1/chat/completions", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: "{}",
-    });
-
-    expect(gotScrapingMock).not.toHaveBeenCalled();
+    })).rejects.toBe(error);
+    expect(transportFetch).toHaveBeenCalledOnce();
+    expect(gotScraping).not.toHaveBeenCalled();
   });
 });

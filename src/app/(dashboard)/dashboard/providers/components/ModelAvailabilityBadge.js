@@ -8,6 +8,7 @@
  */
 
 import { useState, useEffect, useCallback, useRef } from "react";
+import useProviderResource from "../useProviderResource";
 import { Button } from "@/shared/components";
 import { useNotificationStore } from "@/store/notificationStore";
 
@@ -20,29 +21,23 @@ const STATUS_CONFIG = {
 
 export default function ModelAvailabilityBadge() {
   const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(true);
   const [expanded, setExpanded] = useState(false);
   const [clearing, setClearing] = useState(null);
   const ref = useRef(null);
   const triggerRef = useRef(null);
   const notify = useNotificationStore();
 
-  const fetchStatus = useCallback(async () => {
+  const readStatus = useCallback(async () => {
     try {
       const res = await fetch("/api/models/availability");
-      if (res.ok) {
-        const json = await res.json();
-        setData(json);
-      }
+      if (res.ok) return await res.json();
     } catch {
       // silent fail — will retry
-    } finally {
-      setLoading(false);
     }
   }, []);
+  const { loading, load: fetchStatus } = useProviderResource(readStatus, setData);
 
   useEffect(() => {
-    fetchStatus();
     const interval = setInterval(fetchStatus, 30000);
     return () => clearInterval(interval);
   }, [fetchStatus]);
@@ -145,7 +140,7 @@ export default function ModelAvailabilityBadge() {
             </div>
             <button
               type="button"
-              onClick={fetchStatus}
+              onClick={() => fetchStatus()}
               aria-label="Refresh model status"
               className="p-1.5 rounded-lg hover:bg-surface text-text-muted hover:text-text-main transition-colors"
             >

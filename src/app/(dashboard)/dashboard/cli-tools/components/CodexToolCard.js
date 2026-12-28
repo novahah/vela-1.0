@@ -1,6 +1,7 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState } from "react";
+import { useExpandedResource, useModelAliases, useToolField, useToolStatus } from "./useToolCard";
 import { Card, Button, ModelSelectModal, ManualConfigModal } from "@/shared/components";
 import Image from "next/image";
 import ProviderIcon from "@/shared/components/ProviderIcon";
@@ -11,21 +12,24 @@ import { rememberEndpoint } from "./cliEndpointPresets";
 import { getCurrentCodexProviderSettings, deriveProfileNameFromModel } from "./codexConfig";
 
 export default function CodexToolCard({ tool, isExpanded, onToggle, baseUrl, apiKeys, activeProviders, requireApiKey, initialStatus, tunnelEnabled, tunnelPublicUrl, tailscaleEnabled, tailscaleUrl }) {
-  const [codexStatus, setCodexStatus] = useState(initialStatus || null);
-  const [checkingCodex, setCheckingCodex] = useState(false);
+  const [codexStatus, checkingCodex, checkCodexStatus] = useToolStatus(isExpanded, initialStatus, "codex", loadCodexStatus);
+  const config = codexStatus?.config;
+  const { baseUrl: currentBaseUrl, apiKey: currentApiKey } = getCurrentCodexProviderSettings(config);
   const [applying, setApplying] = useState(false);
   const [restoring, setRestoring] = useState(false);
   const [message, setMessage] = useState(null);
   const [showInstallGuide, setShowInstallGuide] = useState(false);
-  const [selectedApiKey, setSelectedApiKey] = useState("");
-  const [selectedModel, setSelectedModel] = useState("");
-  const [subagentModel, setSubagentModel] = useState("");
+  // An existing provider with no bearer key must not inherit a dashboard key.
+  const [selectedApiKey, setSelectedApiKey] = useToolField(config ? currentApiKey : apiKeys?.[0]?.key || "");
+  const [selectedModel, setSelectedModel] = useToolField(config?.match(/^model\s*=\s*"([^"]+)"/m)?.[1] || "");
+  const [subagentModel, setSubagentModel] = useToolField(config?.match(/^default_subagent_model\s*=\s*"([^"]+)"/m)?.[1] || "");
   const [modalOpen, setModalOpen] = useState(false);
   const [subagentModalOpen, setSubagentModalOpen] = useState(false);
-  const [modelAliases, setModelAliases] = useState({});
+  const modelAliases = useModelAliases(isExpanded);
   const [showManualConfigModal, setShowManualConfigModal] = useState(false);
-  const [customBaseUrl, setCustomBaseUrl] = useState("");
-  const [profiles, setProfiles] = useState([]);
+  const [customBaseUrl, setCustomBaseUrl] = useToolField(currentBaseUrl);
+  const [profileData, fetchProfiles] = useExpandedResource(isExpanded, "/api/cli-tools/codex-profiles");
+  const profiles = profileData?.profiles || [];
   const [aliasInput, setAliasInput] = useState("");
   const [modelInput, setModelInput] = useState("");
   const [profileModalOpen, setProfileModalOpen] = useState(false);
@@ -33,47 +37,21 @@ export default function CodexToolCard({ tool, isExpanded, onToggle, baseUrl, api
   const [deletingProfile, setDeletingProfile] = useState(null);
   const [copiedCommand, setCopiedCommand] = useState("");
 
-  useEffect(() => {
-    fetchProfiles();
-  }, []);
-
-  useEffect(() => {
-    if (apiKeys?.length > 0 && !selectedApiKey && !codexStatus?.config) {
-      setSelectedApiKey(apiKeys[0].key);
+  async function loadCodexStatus(signal) {
+    const res = await fetch("/api/cli-tools/codex-settings", { cache: "no-store" });
+    const data = await res.json();
+    // A changed file supersedes the edits submitted by Apply or Reset. An
+    // unchanged file must not clobber an in-progress local edit.
+    if (!signal.aborted && codexStatus && data.config !== config) {
+      const { baseUrl, apiKey } = getCurrentCodexProviderSettings(data.config);
+      setCustomBaseUrl(baseUrl);
+      if (data.config) setSelectedApiKey(apiKey);
+      else setSelectedApiKey(undefined);
+      setSelectedModel(undefined);
+      setSubagentModel(undefined);
     }
-  }, [apiKeys, selectedApiKey, codexStatus?.config]);
-
-  useEffect(() => {
-    if (initialStatus) setCodexStatus(initialStatus);
-  }, [initialStatus]);
-
-  useEffect(() => {
-    if (isExpanded) {
-      if (!codexStatus) checkCodexStatus();
-      fetchModelAliases();
-      fetchProfiles();
-    }
-  }, [isExpanded]);
-
-  const fetchModelAliases = async () => {
-    try {
-      const res = await fetch("/api/models/alias");
-      const data = await res.json();
-      if (res.ok) setModelAliases(data.aliases || {});
-    } catch (error) {
-      console.log("Error fetching model aliases:", error);
-    }
-  };
-
-  const fetchProfiles = async () => {
-    try {
-      const res = await fetch("/api/cli-tools/codex-profiles");
-      const data = await res.json();
-      if (res.ok) setProfiles(data.profiles || []);
-    } catch (error) {
-      console.log("Error fetching codex profiles:", error);
-    }
-  };
+    return data;
+  }
 
   const handleModelSelectForAlias = (model) => {
     setProfileModalOpen(false);
@@ -142,25 +120,6 @@ export default function CodexToolCard({ tool, isExpanded, onToggle, baseUrl, api
     }
   };
 
-  // Sync only when config content changes so local form edits are retained.
-  useEffect(() => {
-    const config = codexStatus?.config;
-    if (config) {
-      const { baseUrl, apiKey } = getCurrentCodexProviderSettings(config);
-      setCustomBaseUrl(baseUrl);
-      setSelectedApiKey(apiKey);
-
-      const modelMatch = config.match(/^model\s*=\s*"([^"]+)"/m);
-      if (modelMatch) setSelectedModel(modelMatch[1]);
-
-      // Parse subagent settings
-      const subagentModelMatch = config.match(/^default_subagent_model\s*=\s*"([^"]+)"/m);
-      if (subagentModelMatch) setSubagentModel(subagentModelMatch[1]);
-    }
-  }, [codexStatus?.config]);
-
-  const currentBaseUrl = getCurrentCodexProviderSettings(codexStatus?.config).baseUrl;
-
   const getConfigStatus = () => {
     if (!codexStatus?.installed) return null;
     if (!codexStatus.config) return "not_configured";
@@ -176,19 +135,6 @@ export default function CodexToolCard({ tool, isExpanded, onToggle, baseUrl, api
   };
 
   const getDisplayUrl = () => customBaseUrl || `${baseUrl}/v1`;
-
-  const checkCodexStatus = async () => {
-    setCheckingCodex(true);
-    try {
-      const res = await fetch("/api/cli-tools/codex-settings", { cache: "no-store" });
-      const data = await res.json();
-      setCodexStatus(data);
-    } catch (error) {
-      setCodexStatus({ installed: false, error: error.message });
-    } finally {
-      setCheckingCodex(false);
-    }
-  };
 
   const handleApplySettings = async () => {
     setApplying(true);

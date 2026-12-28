@@ -2,9 +2,14 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import useProviderResource from "../useProviderResource";
 import { Card, Badge, Button } from "@/shared/components";
 
-export default function Web2ApiAccountCard({
+export default function Web2ApiAccountCard(props) {
+  return <AccountCard key={props.endpoint} {...props} />;
+}
+
+function AccountCard({
   endpoint,
   title,
   loginLabel = "Login",
@@ -12,30 +17,22 @@ export default function Web2ApiAccountCard({
   hint = "Bấm Login 1 lần để tự lấy phiên, import model và sync sang AGY",
 }) {
   const [state, setState] = useState(null);
-  const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState("");
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [credential, setCredential] = useState("");
   const [confirmDeleteId, setConfirmDeleteId] = useState(null);
   const [notice, setNotice] = useState(null);
 
-  const load = useCallback(async () => {
+  const readStatus = useCallback(async () => {
     try {
       const res = await fetch(endpoint, { cache: "no-store" });
-      const data = await res.json();
-      setState(data);
-      return data;
+      return await res.json();
     } catch {
-      setState({ healthy: false, error: `Không gọi được ${endpoint}` });
-      return null;
-    } finally {
-      setLoading(false);
+      return { healthy: false, error: `Không gọi được ${endpoint}` };
     }
   }, [endpoint]);
 
-  useEffect(() => {
-    load();
-  }, [load]);
+  const { loading, load, publish } = useProviderResource(readStatus, setState);
 
   useEffect(() => {
     const status = state?.login?.status;
@@ -61,7 +58,7 @@ export default function Web2ApiAccountCard({
         body: JSON.stringify({ action, ...extra }),
       });
       const data = await res.json();
-      setState(data);
+      publish(data);
       const ok = res.ok && data.ok !== false;
       if (action === "browser-login" && ok) {
         setNotice({ ok: true, text: "Đang mở Chromium — đăng nhập xong hệ thống tự lưu phiên và import model." });
@@ -83,7 +80,7 @@ export default function Web2ApiAccountCard({
     } finally {
       setBusy("");
     }
-  }, [endpoint]);
+  }, [endpoint, publish]);
 
   const healthy = Boolean(state?.healthy);
   const accounts = state?.accounts || { total: 0, healthy: 0, items: [] };

@@ -9,6 +9,12 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
+// The real transport installs its own global fetch. Keep the fixture on the test boundary.
+vi.mock("../../open-sse/utils/proxyFetch.js", () => ({
+  proxyAwareFetch: (...args) => globalThis.fetch(...args),
+  default: (...args) => globalThis.fetch(...args),
+}));
+
 const originalFetch = global.fetch;
 
 describe("Codex Refresh Token", () => {

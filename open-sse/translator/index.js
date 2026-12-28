@@ -1,6 +1,6 @@
 import { FORMATS } from "./formats.js";
 import { ensureToolCallIds, fixMissingToolResponses } from "./concerns/toolCall.js";
-import { prepareClaudeRequest, ensureTrailingUserTurn } from "./formats/claude.js";
+import { prepareClaudeRequest, ensureTrailingUserTurn, acceptsUnsignedThinking } from "./formats/claude.js";
 import { cloakClaudeTools, decloakStreamChunk } from "../utils/claudeCloaking.js";
 import { restoreToolNames } from "../utils/opencodeFingerprint.js";
 import { filterToOpenAIFormat } from "./formats/openai.js";
@@ -102,6 +102,11 @@ export function translateRequest(sourceFormat, targetFormat, model, body, stream
   if (credentials) credentials._clientSessionId = clientSessionId;
 
   const translationOptions = {
+    sourceFormat,
+    targetFormat,
+    compatibleClaude: provider?.startsWith("anthropic-compatible-") === true,
+    allowUnsignedThinking: sourceFormat === FORMATS.OPENAI && targetFormat === FORMATS.CLAUDE
+      && acceptsUnsignedThinking(provider, model, claudeBinding?.policy),
     preserveCacheControl: targetFormat === FORMATS.OPENAI && !!PROVIDERS[provider]?.quirks?.preserveCacheControl,
     // Real output ceiling for this provider+model, threaded to the Claude→OpenAI
     // leg so adjustMaxTokens caps at it instead of the conservative 64000 default
@@ -136,7 +141,8 @@ export function translateRequest(sourceFormat, targetFormat, model, body, stream
       if (targetFormat !== FORMATS.OPENAI) {
         const fromOpenAI = requestRegistry.get(`${FORMATS.OPENAI}:${targetFormat}`);
         if (fromOpenAI) {
-          result = fromOpenAI(model, result, stream, credentials);
+          result = fromOpenAI(model, result, stream, credentials, translationOptions);
+          if (!result) return null;
         }
       }
     }

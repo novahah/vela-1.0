@@ -8,7 +8,10 @@ import { useSearchParams } from "next/navigation";
  */
 function CallbackContent() {
   const searchParams = useSearchParams();
-  const [status, setStatus] = useState("processing");
+  const [completed, setCompleted] = useState(null);
+  const status = searchParams.get("error") ? "error"
+    : !searchParams.get("code") && !searchParams.get("token") ? "manual"
+    : completed === searchParams ? "done" : "success";
 
   useEffect(() => {
     const code = searchParams.get("code");
@@ -25,8 +28,6 @@ function CallbackContent() {
       errorDescription,
       fullUrl: window.location.href,
     };
-
-    let relayed = false;
 
     // Trusted origins that may receive this callback. The OAuth code/state
     // must only be relayed to the dashboard window we expect to be the opener
@@ -47,7 +48,6 @@ function CallbackContent() {
       for (const origin of expectedOrigins) {
         try {
           window.opener.postMessage({ type: "oauth_callback", data: callbackData }, origin);
-          relayed = true;
         } catch (e) {
           console.log("postMessage failed:", e);
         }
@@ -59,7 +59,6 @@ function CallbackContent() {
       const channel = new BroadcastChannel("oauth_callback");
       channel.postMessage(callbackData);
       channel.close();
-      relayed = true;
     } catch (e) {
       console.log("BroadcastChannel failed:", e);
     }
@@ -67,42 +66,25 @@ function CallbackContent() {
     // Method 3: localStorage event (fallback)
     try {
       localStorage.setItem("oauth_callback", JSON.stringify({ ...callbackData, timestamp: Date.now() }));
-      relayed = true;
     } catch (e) {
       console.log("localStorage failed:", e);
     }
 
-    // An error callback settles the flow too: never show "success" for it.
-    if (error) {
-      setTimeout(() => setStatus("error"), 0);
-      return;
-    }
-
-    if (!(code || token)) {
-      setTimeout(() => setStatus("manual"), 0);
-      return;
-    }
-
-    setStatus("success");
-    setTimeout(() => {
+    if (error || !(code || token)) return;
+    let doneTimer;
+    const closeTimer = setTimeout(() => {
       window.close();
-      setTimeout(() => setStatus("done"), 500);
+      doneTimer = setTimeout(() => setCompleted(searchParams), 500);
     }, 1500);
+    return () => {
+      clearTimeout(closeTimer);
+      clearTimeout(doneTimer);
+    };
   }, [searchParams]);
 
   return (
     <div className="min-h-screen flex items-center justify-center bg-bg">
       <div className="text-center p-8 max-w-md">
-        {status === "processing" && (
-          <>
-            <div className="size-16 mx-auto mb-4 rounded-full bg-brand-500/10 flex items-center justify-center">
-              <span className="material-symbols-outlined text-3xl text-primary animate-spin">progress_activity</span>
-            </div>
-            <h1 className="text-xl font-semibold mb-2">Processing...</h1>
-            <p className="text-text-muted">Please wait while we complete the authorization.</p>
-          </>
-        )}
-
         {(status === "success" || status === "done") && (
           <>
             <div className="size-16 mx-auto mb-4 rounded-full bg-green-100 dark:bg-green-900/30 flex items-center justify-center">

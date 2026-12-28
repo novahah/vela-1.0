@@ -8,50 +8,51 @@ import { Modal, Button, Input } from "@/shared/components";
  * Cursor Auth Modal
  * Auto-detect and import token from Cursor IDE's local SQLite database
  */
-export default function CursorAuthModal({ isOpen, onSuccess, onClose }) {
+export default function CursorAuthModal(props) {
+  return props.isOpen ? <CursorAuthModalContent {...props} /> : null;
+}
+
+function CursorAuthModalContent({ isOpen, onSuccess, onClose }) {
   const [accessToken, setAccessToken] = useState("");
   const [machineId, setMachineId] = useState("");
   const [refreshToken, setRefreshToken] = useState("");
   const [dpopJwk, setDpopJwk] = useState(null);
   const [error, setError] = useState(null);
   const [importing, setImporting] = useState(false);
-  const [autoDetecting, setAutoDetecting] = useState(false);
+  const [autoDetecting, setAutoDetecting] = useState(true);
   const [autoDetected, setAutoDetected] = useState(false);
   const [windowsManual, setWindowsManual] = useState(false);
 
-  const runAutoDetect = async () => {
-    setAutoDetecting(true);
-    setError(null);
-    setAutoDetected(false);
-    setWindowsManual(false);
+  const [attempt, setAttempt] = useState(0);
 
-    try {
-      const res = await fetch("/api/oauth/cursor/auto-import");
-      const data = await res.json();
-
-      if (data.found) {
-        setAccessToken(data.accessToken);
-        setMachineId(data.machineId);
-        setRefreshToken(data.refreshToken || "");
-        setDpopJwk(data.dpopJwk || null);
-        setAutoDetected(true);
-      } else if (data.windowsManual) {
-        setWindowsManual(true);
-      } else {
-        setError(data.error || "Could not auto-detect tokens");
-      }
-    } catch (err) {
-      setError("Failed to auto-detect tokens");
-    } finally {
-      setAutoDetecting(false);
-    }
-  };
-
-  // Auto-detect tokens when modal opens
   useEffect(() => {
-    if (!isOpen) return;
-    runAutoDetect();
-  }, [isOpen]);
+    const controller = new AbortController();
+    async function detect() {
+      try {
+        const res = await fetch("/api/oauth/cursor/auto-import", { signal: controller.signal });
+        const data = await res.json();
+
+        if (controller.signal.aborted) return;
+        if (data.found) {
+          setAccessToken(data.accessToken);
+          setMachineId(data.machineId);
+          setRefreshToken(data.refreshToken || "");
+          setDpopJwk(data.dpopJwk || null);
+          setAutoDetected(true);
+        } else if (data.windowsManual) {
+          setWindowsManual(true);
+        } else {
+          setError(data.error || "Could not auto-detect tokens");
+        }
+      } catch (err) {
+        if (!controller.signal.aborted) setError("Failed to auto-detect tokens");
+      } finally {
+        if (!controller.signal.aborted) setAutoDetecting(false);
+      }
+    }
+    detect();
+    return () => controller.abort();
+  }, [attempt]);
 
   const handleImportToken = async () => {
     if (!accessToken.trim()) {
@@ -139,7 +140,13 @@ export default function CursorAuthModal({ isOpen, onSuccess, onClose }) {
                 <p className="text-xs text-amber-600 dark:text-amber-300">
                   Make sure Cursor IDE has been opened at least once, then click <strong>Retry</strong>. If the problem persists, paste your tokens manually below.
                 </p>
-                <Button onClick={runAutoDetect} variant="outline" fullWidth>
+                <Button onClick={() => {
+                  setAutoDetecting(true);
+                  setError(null);
+                  setAutoDetected(false);
+                  setWindowsManual(false);
+                  setAttempt(value => value + 1);
+                }} variant="outline" fullWidth>
                   Retry
                 </Button>
               </div>

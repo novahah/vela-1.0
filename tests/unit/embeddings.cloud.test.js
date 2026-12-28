@@ -1,524 +1,293 @@
 /**
- * Unit tests for cloud/src/handlers/embeddings.js
- *
- * Tests cover:
- *  - CORS OPTIONS → 200 with CORS headers
- *  - Auth: missing Bearer → 401
- *  - Auth: invalid key format → 401
- *  - Auth: valid new-format key but wrong key value → 401
- *  - Body validation: missing model → 400, missing input → 400
- *  - Invalid model format → 400
- *  - Happy path → delegates to handleEmbeddingsCore and returns response
- *  - Rate-limited provider → 503 with Retry-After
- *  - No credentials → 400
- *
- * Strategy: mock all external dependencies (D1 storage, handleEmbeddingsCore, apiKey utils)
- * so tests run without Cloudflare Workers runtime.
+ * Vela's local route replaces the removed Worker. D1 machine records, legacy
+ * machineId URLs and Cloud key-format parsing have no local equivalent. Exercise
+ * local header validation, resolved model access and aliases in their place.
+ * Keep the real POST handler, model resolver, access checks, core and adapter;
+ * all storage, account state and provider I/O are local fixtures.
  */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { OPTIONS, POST } from "@/app/api/v1/embeddings/route.js";
+import { getSettings, getComboByName, validateApiKey } from "@/lib/localDb";
+import { getApiKeyByKey } from "@/lib/db/repos/apiKeysRepo.js";
+import { getProviderCredentials, clearAccountError, markAccountUnavailable } from "@/sse/services/auth.js";
+import { checkAndRefreshToken } from "@/sse/services/tokenRefresh.js";
+import { saveRequestUsage } from "@/lib/usageDb.js";
+import { handleEmbeddingsCore } from "open-sse/handlers/embeddingsCore.js";
 
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-
-// ─── Module mocks (hoisted before imports) ───────────────────────────────────
-
-vi.mock("../../open-sse/services/model.js", () => ({
-  getModelInfoCore: vi.fn(),
+vi.mock("@/lib/localDb", () => ({
+  getSettings: vi.fn(), validateApiKey: vi.fn(), getComboByName: vi.fn(),
+  getModelAliases: async () => ({ vectors: MODEL }), getProviderNodes: async () => [],
 }));
-
-vi.mock("../../open-sse/handlers/embeddingsCore.js", () => ({
-  handleEmbeddingsCore: vi.fn(),
+vi.mock("@/lib/db/repos/apiKeysRepo.js", () => ({ getApiKeyByKey: vi.fn() }));
+vi.mock("@/lib/db/repos/combosRepo.js", () => ({ getCombos: async () => [] }));
+vi.mock("@/lib/usageDb.js", () => ({ saveRequestUsage: vi.fn() }));
+vi.mock("@/sse/utils/logger.js", () => ({
+  request: vi.fn(), debug: vi.fn(), warn: vi.fn(), error: vi.fn(), info: vi.fn(), maskKey: vi.fn(),
 }));
-
-vi.mock("../../open-sse/utils/error.js", async (importOriginal) => {
-  // Use real errorResponse implementation so response bodies are realistic
-  const actual = await importOriginal();
-  return actual;
-});
-
-vi.mock("../../open-sse/services/accountFallback.js", async (importOriginal) => {
-  const actual = await importOriginal();
-  return actual;
-});
-
-vi.mock("../../cloud/src/utils/logger.js", () => ({
-  info: vi.fn(),
-  debug: vi.fn(),
-  warn: vi.fn(),
-  error: vi.fn(),
+// Keep the real local header extraction and validation wrapper, not a parser in the test.
+vi.mock("@/lib/network/connectionProxy", () => ({}));
+vi.mock("@/sse/services/antigravityQuota.js", () => ({}));
+vi.mock("@/sse/services/codexQuotaRecovery.js", () => ({ recoverCodexRateLimitLocks: vi.fn() }));
+vi.mock("@/sse/services/claudeQuotaRecovery.js", () => ({ recoverClaudeRateLimitLocks: vi.fn() }));
+vi.mock("@/sse/services/auth.js", async (importOriginal) => ({
+  ...await importOriginal(),
+  getProviderCredentials: vi.fn(), markAccountUnavailable: vi.fn(), clearAccountError: vi.fn(),
 }));
-
-vi.mock("../../cloud/src/utils/apiKey.js", () => ({
-  parseApiKey: vi.fn(),
-  extractBearerToken: vi.fn(),
+vi.mock("@/sse/services/tokenRefresh.js", () => ({
+  checkAndRefreshToken: vi.fn(), updateProviderCredentials: vi.fn(),
 }));
+vi.mock("open-sse/executors/index.js", () => ({ getExecutor: () => ({ noAuth: true }) }));
+vi.mock("open-sse/services/tokenRefresh.js", () => ({ refreshWithRetry: vi.fn() }));
+vi.mock("open-sse/handlers/embeddingsCore.js", { spy: true });
 
-vi.mock("../../cloud/src/services/storage.js", () => ({
-  getMachineData: vi.fn(),
-  saveMachineData: vi.fn(),
-}));
-
-// ─── Imports (after mocks) ────────────────────────────────────────────────────
-
-import { handleEmbeddings } from "../../cloud/src/handlers/embeddings.js";
-import { getModelInfoCore } from "../../open-sse/services/model.js";
-import { handleEmbeddingsCore } from "../../open-sse/handlers/embeddingsCore.js";
-import { parseApiKey, extractBearerToken } from "../../cloud/src/utils/apiKey.js";
-import { getMachineData, saveMachineData } from "../../cloud/src/services/storage.js";
-
-// ─── Fixtures ─────────────────────────────────────────────────────────────────
-
-const MACHINE_ID = "mach01";
-const VALID_API_KEY = "sk-mach01-key01-ab12cd34"; // new format shape
-const VALID_EMBEDDING_RESPONSE_BODY = {
-  object: "list",
-  data: [{ object: "embedding", index: 0, embedding: [0.1, 0.2, 0.3] }],
-  model: "text-embedding-ada-002",
+const PROVIDER = "ollama-local";
+const NAME = "nomic-embed-text";
+const MODEL = `${PROVIDER}/${NAME}`;
+const INPUT = { model: MODEL, input: "hello" };
+const CLIENT = "fixture-client";
+const HEADERS = { Authorization: `Bearer ${CLIENT}` };
+const ACCOUNT = { connectionId: "first", connectionName: "Fixture one" };
+const RESULT = {
+  object: "list", model: NAME,
+  data: [{ object: "embedding", index: 0, embedding: [0.25, 0.75] }],
   usage: { prompt_tokens: 3, total_tokens: 3 },
 };
+const providerFetch = vi.fn();
 
-/** Build a minimal mock env (Cloudflare Worker env bindings) */
-function makeEnv() {
-  return { DB: {}, KV: {} };
+function post(body = INPUT, headers = HEADERS) {
+  return POST(new Request("http://localhost/v1/embeddings", {
+    method: "POST", headers: { "Content-Type": "application/json", ...headers },
+    body: typeof body === "string" ? body : JSON.stringify(body),
+  }));
 }
 
-/** Build a mock machine data record stored in D1 */
-function makeMachineData(overrides = {}) {
-  return {
-    machineId: MACHINE_ID,
-    apiKeys: [{ key: VALID_API_KEY, label: "test" }],
-    providers: {
-      "conn-001": {
-        provider: "openai",
-        apiKey: "sk-openai-provider-key",
-        isActive: true,
-        priority: 1,
-        status: "active",
-        rateLimitedUntil: null,
-        lastError: null,
-      },
-    },
-    modelAliases: {},
-    ...overrides,
-  };
+beforeEach(() => {
+  vi.resetAllMocks();
+  vi.stubGlobal("fetch", providerFetch);
+  getSettings.mockResolvedValue({ requireApiKey: true });
+  validateApiKey.mockImplementation(async (value) => value === CLIENT);
+  getApiKeyByKey.mockResolvedValue({ id: "client", name: "Fixture" });
+  getProviderCredentials.mockResolvedValueOnce(ACCOUNT).mockResolvedValue(null);
+  checkAndRefreshToken.mockImplementation(async (_provider, account) => ({
+    ...account, providerSpecificData: { baseUrl: "http://provider.invalid/v1" },
+  }));
+  markAccountUnavailable.mockResolvedValue({ shouldFallback: false });
+  saveRequestUsage.mockResolvedValue(undefined);
+  providerFetch.mockImplementation(async () => Response.json(RESULT));
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+async function expectRejected(response, status, message) {
+  expect(response.status).toBe(status);
+  expect(response.headers.get("Access-Control-Allow-Origin")).toBe("*");
+  expect(await response.json()).toMatchObject({ error: { message } });
+  expect(getProviderCredentials).not.toHaveBeenCalled();
+  expect(handleEmbeddingsCore).not.toHaveBeenCalled();
+  expect(providerFetch).not.toHaveBeenCalled();
+  expect(saveRequestUsage).not.toHaveBeenCalled();
 }
 
-/** Make a Request object */
-function makeRequest(method = "POST", body = null, authHeader = `Bearer ${VALID_API_KEY}`) {
-  const headers = { "Content-Type": "application/json" };
-  if (authHeader) headers["Authorization"] = authHeader;
-
-  return new Request("https://9cli.hxd.app/v1/embeddings", {
-    method,
-    headers,
-    body: body ? JSON.stringify(body) : undefined,
-  });
-}
-
-// ─── Tests: CORS OPTIONS ──────────────────────────────────────────────────────
-
-describe("handleEmbeddings — CORS OPTIONS", () => {
-  it("OPTIONS request → 200 with Access-Control-Allow-Origin: *", async () => {
-    const req = makeRequest("OPTIONS", null, null);
-    const res = await handleEmbeddings(req, makeEnv(), {});
-
-    expect(res.status).toBe(200);
-    expect(res.headers.get("Access-Control-Allow-Origin")).toBe("*");
-    expect(res.headers.get("Access-Control-Allow-Methods")).toMatch(/POST/);
+describe("local embeddings preflight", () => {
+  it("allows POST and OPTIONS without looking up settings or accounts", async () => {
+    const response = await OPTIONS();
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Access-Control-Allow-Origin")).toBe("*");
+    expect(response.headers.get("Access-Control-Allow-Methods")).toBe("POST, OPTIONS");
+    expect(response.headers.get("Access-Control-Allow-Headers")).toBe("*");
+    expect(getSettings).not.toHaveBeenCalled();
+    expect(getProviderCredentials).not.toHaveBeenCalled();
   });
 
-  it("OPTIONS request → body is empty/null", async () => {
-    const req = makeRequest("OPTIONS", null, null);
-    const res = await handleEmbeddings(req, makeEnv(), {});
-    const text = await res.text();
-    expect(text).toBe("");
+  it("has an empty response body", async () => {
+    expect(await (await OPTIONS()).text()).toBe("");
   });
 });
 
-// ─── Tests: Authentication ────────────────────────────────────────────────────
-
-describe("handleEmbeddings — authentication", () => {
-  beforeEach(() => {
-    vi.mocked(extractBearerToken).mockReturnValue(null);
-    vi.mocked(parseApiKey).mockResolvedValue(null);
-    vi.mocked(getMachineData).mockResolvedValue(makeMachineData());
-    vi.mocked(getModelInfoCore).mockResolvedValue({ provider: "openai", model: "text-embedding-ada-002" });
+describe("local embeddings access and aliases", () => {
+  it.each([
+    ["missing header", {}], ["non-Bearer header", { Authorization: "Token fixture" }],
+  ])("rejects a %s when a key is required", async (_label, headers) => {
+    await expectRejected(await post(INPUT, headers), 401, "Missing API key");
+    expect(validateApiKey).not.toHaveBeenCalled();
   });
 
-  afterEach(() => {
-    vi.clearAllMocks();
+  it.each([
+    ["Authorization", { Authorization: "Bearer unrecognized" }], ["x-api-key", { "x-api-key": "unrecognized" }],
+  ])("rejects an unknown local label from %s", async (_label, headers) => {
+    await expectRejected(await post(INPUT, headers), 401, "Invalid API key");
+    expect(validateApiKey).toHaveBeenCalledExactlyOnceWith("unrecognized");
+    expect(getApiKeyByKey).not.toHaveBeenCalled();
   });
 
-  it("missing Authorization header → 401", async () => {
-    vi.mocked(extractBearerToken).mockReturnValue(null);
-
-    const req = makeRequest("POST", { model: "ag/gemini-embedding-001", input: "hello" }, null);
-    const res = await handleEmbeddings(req, makeEnv(), {});
-
-    expect(res.status).toBe(401);
-    const body = await res.json();
-    expect(body.error.message).toMatch(/missing api key/i);
+  it.each([["Bearer", HEADERS], ["x-api-key", { "x-api-key": CLIENT }]])("accepts a known %s label", async (_label, headers) => {
+    expect((await post(INPUT, headers)).status).toBe(200);
+    expect(validateApiKey).toHaveBeenCalledExactlyOnceWith(CLIENT);
+    expect(getApiKeyByKey).toHaveBeenCalledExactlyOnceWith(CLIENT);
+    expect(providerFetch).toHaveBeenCalledOnce();
   });
 
-  it("Authorization header without Bearer scheme → 401", async () => {
-    vi.mocked(extractBearerToken).mockReturnValue(null);
-
-    const req = makeRequest("POST", { model: "ag/gemini-embedding-001", input: "hello" }, "Token abc123");
-    const res = await handleEmbeddings(req, makeEnv(), {});
-
-    expect(res.status).toBe(401);
+  it("attributes local no-key mode to the anonymous caller", async () => {
+    getSettings.mockResolvedValue({ requireApiKey: false });
+    expect((await post(INPUT, {})).status).toBe(200);
+    expect(validateApiKey).not.toHaveBeenCalled();
+    expect(getApiKeyByKey).not.toHaveBeenCalled();
+    expect(saveRequestUsage).toHaveBeenCalledWith(expect.objectContaining({ apiKey: null }));
   });
 
-  it("Bearer key that fails parseApiKey → 401", async () => {
-    vi.mocked(extractBearerToken).mockReturnValue("sk-invalidkey");
-    vi.mocked(parseApiKey).mockResolvedValue(null);
-
-    const req = makeRequest("POST", { model: "ag/gemini-embedding-001", input: "hello" });
-    const res = await handleEmbeddings(req, makeEnv(), {});
-
-    expect(res.status).toBe(401);
-    const body = await res.json();
-    expect(body.error.message).toMatch(/invalid api key format/i);
+  it("routes an allowed alias using its resolved provider and model", async () => {
+    getApiKeyByKey.mockResolvedValue({ id: "limited", access: { restricted: true, allow: [MODEL] } });
+    expect((await post({ ...INPUT, model: "vectors" })).status).toBe(200);
+    expect(getProviderCredentials).toHaveBeenCalledExactlyOnceWith(PROVIDER, new Set(), NAME);
+    expect(handleEmbeddingsCore).toHaveBeenCalledWith(expect.objectContaining({ body: INPUT }));
   });
 
-  it("old-format key (no machineId) → 400 asking to use machineId endpoint", async () => {
-    vi.mocked(extractBearerToken).mockReturnValue("sk-oldfmt8");
-    vi.mocked(parseApiKey).mockResolvedValue({ machineId: null, keyId: "oldfmt8", isNewFormat: false });
+  it("rejects an unlisted alias before account selection", async () => {
+    getApiKeyByKey.mockResolvedValue({ id: "limited", access: { restricted: true, allow: [] } });
+    await expectRejected(await post({ ...INPUT, model: "vectors" }), 403, 'This API key is not allowed to use model "vectors"');
+  });
+});
 
-    const req = makeRequest("POST", { model: "ag/gemini-embedding-001", input: "hello" });
-    const res = await handleEmbeddings(req, makeEnv(), {});
-
-    expect(res.status).toBe(400);
-    const body = await res.json();
-    expect(body.error.message).toMatch(/machineId/i);
+describe("local embeddings body validation", () => {
+  it("rejects malformed JSON before consulting settings", async () => {
+    await expectRejected(await post("{ bad json"), 400, "Invalid JSON body");
+    expect(getSettings).not.toHaveBeenCalled();
   });
 
-  it("valid key format but key value not in machine apiKeys → 401", async () => {
-    vi.mocked(extractBearerToken).mockReturnValue("sk-mach01-key01-ab12cd34");
-    vi.mocked(parseApiKey).mockResolvedValue({ machineId: MACHINE_ID, keyId: "key01", isNewFormat: true });
-    vi.mocked(getMachineData).mockResolvedValue(makeMachineData({
-      apiKeys: [{ key: "sk-different-key" }], // key doesn't match
+  it.each([
+    [{ input: "hello" }, "Missing model"],
+    [{ model: MODEL }, "Missing required field: input"],
+    [{ model: MODEL, input: "" }, "Missing required field: input"],
+  ])("rejects invalid body %#", async (body, message) => {
+    await expectRejected(await post(body), 400, message);
+  });
+
+  it("rejects a combo without a single provider mapping", async () => {
+    getComboByName.mockResolvedValueOnce({ name: "combo", models: [MODEL] });
+    await expectRejected(await post({ ...INPUT, model: "combo" }), 400, "Invalid model format");
+    expect(getComboByName).toHaveBeenCalledWith("combo");
+  });
+});
+
+describe("local embeddings core and usage", () => {
+  it("returns a single vector with CORS and the provider usage", async () => {
+    const response = await post();
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Access-Control-Allow-Origin")).toBe("*");
+    expect(response.headers.get("Content-Type")).toBe("application/json");
+    expect(await response.json()).toEqual(RESULT);
+  });
+
+  it("preserves batch order and passes dimensions and encoding through the adapter", async () => {
+    const batch = { ...RESULT, data: [...RESULT.data, { object: "embedding", index: 1, embedding: [1, 0] }] };
+    providerFetch.mockResolvedValueOnce(Response.json(batch));
+    const body = { model: MODEL, input: ["hello", "world"], dimensions: 2, encoding_format: "float" };
+    const response = await post(body);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual(batch);
+    expect(providerFetch).toHaveBeenCalledOnce();
+    const [url, init] = providerFetch.mock.calls[0];
+    expect(url).toBe("http://provider.invalid/v1/embeddings");
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(init.body)).toEqual({ ...body, model: NAME });
+  });
+
+  it("delegates once with refreshed account data and clears errors on success", async () => {
+    await post();
+    expect(checkAndRefreshToken).toHaveBeenCalledExactlyOnceWith(PROVIDER, ACCOUNT);
+    expect(handleEmbeddingsCore).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      body: INPUT, modelInfo: { provider: PROVIDER, model: NAME },
+      credentials: await checkAndRefreshToken.mock.results[0].value,
     }));
-
-    const req = makeRequest("POST", { model: "ag/gemini-embedding-001", input: "hello" });
-    const res = await handleEmbeddings(req, makeEnv(), {});
-
-    expect(res.status).toBe(401);
-    const body = await res.json();
-    expect(body.error.message).toMatch(/invalid api key/i);
+    expect(clearAccountError).toHaveBeenCalledExactlyOnceWith(ACCOUNT.connectionId, ACCOUNT, NAME);
+    expect(markAccountUnavailable).not.toHaveBeenCalled();
   });
 
-  it("valid key → passes auth (proceeds to body parsing)", async () => {
-    vi.mocked(extractBearerToken).mockReturnValue(VALID_API_KEY);
-    vi.mocked(parseApiKey).mockResolvedValue({ machineId: MACHINE_ID, keyId: "key01", isNewFormat: true });
-    vi.mocked(getMachineData).mockResolvedValue(makeMachineData());
-    vi.mocked(getModelInfoCore).mockResolvedValue({ provider: "openai", model: "text-embedding-ada-002" });
-    vi.mocked(handleEmbeddingsCore).mockResolvedValue({
-      success: true,
-      response: new Response(JSON.stringify(VALID_EMBEDDING_RESPONSE_BODY), {
-        status: 200,
-        headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" },
-      }),
+  it("normalizes exact input tokens and saves the resolved model and caller once", async () => {
+    providerFetch.mockResolvedValueOnce(Response.json({ ...RESULT, usage: { input_tokens: 3, total_tokens: 3 } }));
+    expect((await post({ ...INPUT, model: "vectors" })).status).toBe(200);
+    expect(saveRequestUsage).toHaveBeenCalledExactlyOnceWith({
+      provider: PROVIDER, model: NAME, connectionId: ACCOUNT.connectionId, apiKey: CLIENT,
+      endpoint: "/v1/embeddings", status: "success", tokens: { prompt_tokens: 3, completion_tokens: 0, total_tokens: 3 },
     });
-
-    const req = makeRequest("POST", { model: "openai/text-embedding-ada-002", input: "hello" });
-    const res = await handleEmbeddings(req, makeEnv(), {});
-
-    // Should not be 401
-    expect(res.status).not.toBe(401);
-    expect(res.status).not.toBe(403);
   });
+
+  it.each([null, { ...RESULT.usage, estimated: true }, { ...RESULT.usage, total_tokens: 4 }])(
+    "returns the embeddings without saving missing or inexact usage %#", async (usage) => {
+      const body = { ...RESULT, usage };
+      providerFetch.mockResolvedValueOnce(Response.json(body));
+      const response = await post();
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual(body);
+      expect(saveRequestUsage).not.toHaveBeenCalled();
+    });
 });
 
-// ─── Tests: Body validation ───────────────────────────────────────────────────
-
-describe("handleEmbeddings — body validation", () => {
-  beforeEach(() => {
-    vi.mocked(extractBearerToken).mockReturnValue(VALID_API_KEY);
-    vi.mocked(parseApiKey).mockResolvedValue({ machineId: MACHINE_ID, keyId: "key01", isNewFormat: true });
-    vi.mocked(getMachineData).mockResolvedValue(makeMachineData());
-  });
-
-  afterEach(() => {
-    vi.clearAllMocks();
-  });
-
-  it("invalid JSON body → 400", async () => {
-    const req = new Request("https://9cli.hxd.app/v1/embeddings", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "Authorization": `Bearer ${VALID_API_KEY}`,
-      },
-      body: "{ bad json",
+describe("local embeddings account fallback", () => {
+  it.each([["429", 429], [undefined, 503]])("returns the account status (%s) and exact retry delay", async (code, status) => {
+    const now = Date.UTC(2026, 0, 1);
+    vi.spyOn(Date, "now").mockReturnValue(now);
+    getProviderCredentials.mockReset().mockResolvedValue({
+      allRateLimited: true, lastErrorCode: code, lastError: "Busy",
+      retryAfter: new Date(now + 60000).toISOString(), retryAfterHuman: "retry in 60s",
     });
-    const res = await handleEmbeddings(req, makeEnv(), {});
-
-    expect(res.status).toBe(400);
-    const body = await res.json();
-    expect(body.error.message).toMatch(/invalid json/i);
+    const response = await post();
+    expect(response.status).toBe(status);
+    expect(response.headers.get("Retry-After")).toBe("60");
+    expect(await response.json()).toEqual({ error: { message: `[${MODEL}] Busy (retry in 60s)` } });
+    expect(providerFetch).not.toHaveBeenCalled();
+    expect(saveRequestUsage).not.toHaveBeenCalled();
   });
 
-  it("missing model field → 400", async () => {
-    const req = makeRequest("POST", { input: "hello world" });
-    const res = await handleEmbeddings(req, makeEnv(), {});
-
-    expect(res.status).toBe(400);
-    const body = await res.json();
-    expect(body.error.message).toMatch(/missing model/i);
+  it("distinguishes missing accounts from exhausted retries", async () => {
+    getProviderCredentials.mockReset().mockResolvedValue(null);
+    const response = await post();
+    expect(response.status).toBe(400);
+    expect((await response.json()).error.message).toBe(`No credentials for provider: ${PROVIDER}`);
+    expect(handleEmbeddingsCore).not.toHaveBeenCalled();
+    expect(saveRequestUsage).not.toHaveBeenCalled();
   });
 
-  it("missing input field → 400", async () => {
-    const req = makeRequest("POST", { model: "ag/gemini-embedding-001" });
-    const res = await handleEmbeddings(req, makeEnv(), {});
-
-    expect(res.status).toBe(400);
-    const body = await res.json();
-    expect(body.error.message).toMatch(/missing required field: input/i);
+  it("propagates a core validation error without rotating accounts", async () => {
+    const response = await post({ ...INPUT, input: 42 });
+    expect(response.status).toBe(400);
+    const message = "input must be a string or array of strings";
+    expect((await response.json()).error.message).toBe(message);
+    expect(markAccountUnavailable).toHaveBeenCalledExactlyOnceWith(ACCOUNT.connectionId, 400, message, PROVIDER, NAME);
+    expect(getProviderCredentials).toHaveBeenCalledOnce();
+    expect(providerFetch).not.toHaveBeenCalled();
+    expect(saveRequestUsage).not.toHaveBeenCalled();
   });
 
-  it("model with no provider mapping → 400", async () => {
-    vi.mocked(getModelInfoCore).mockResolvedValue({ provider: null, model: null });
-
-    const req = makeRequest("POST", { model: "nonexistent/model", input: "hello" });
-    const res = await handleEmbeddings(req, makeEnv(), {});
-
-    expect(res.status).toBe(400);
-    const body = await res.json();
-    expect(body.error.message).toMatch(/invalid model format/i);
-  });
-});
-
-// ─── Tests: Happy path — valid request ────────────────────────────────────────
-
-describe("handleEmbeddings — valid request (happy path)", () => {
-  beforeEach(() => {
-    vi.mocked(extractBearerToken).mockReturnValue(VALID_API_KEY);
-    vi.mocked(parseApiKey).mockResolvedValue({ machineId: MACHINE_ID, keyId: "key01", isNewFormat: true });
-    vi.mocked(getMachineData).mockResolvedValue(makeMachineData());
-    vi.mocked(getModelInfoCore).mockResolvedValue({ provider: "openai", model: "text-embedding-ada-002" });
-    vi.mocked(handleEmbeddingsCore).mockResolvedValue({
-      success: true,
-      response: new Response(JSON.stringify(VALID_EMBEDDING_RESPONSE_BODY), {
-        status: 200,
-        headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" },
-      }),
-    });
-    vi.mocked(saveMachineData).mockResolvedValue(undefined);
+  it("keeps the original 429 and message after the last account is exhausted", async () => {
+    providerFetch.mockResolvedValueOnce(Response.json({ error: { message: "Busy" } }, { status: 429 }));
+    markAccountUnavailable.mockResolvedValue({ shouldFallback: true });
+    const response = await post();
+    expect(response.status).toBe(429);
+    const message = "[429]: Busy";
+    expect((await response.json()).error.message).toBe(message);
+    expect(markAccountUnavailable).toHaveBeenCalledExactlyOnceWith(ACCOUNT.connectionId, 429, message, PROVIDER, NAME);
+    expect(getProviderCredentials).toHaveBeenCalledTimes(2);
+    expect(getProviderCredentials).toHaveBeenNthCalledWith(2, PROVIDER, new Set([ACCOUNT.connectionId]), NAME);
+    expect(providerFetch).toHaveBeenCalledOnce();
+    expect(clearAccountError).not.toHaveBeenCalled();
+    expect(saveRequestUsage).not.toHaveBeenCalled();
   });
 
-  afterEach(() => {
-    vi.clearAllMocks();
-  });
-
-  it("single string input → 200 with embeddings data", async () => {
-    const req = makeRequest("POST", {
-      model: "openai/text-embedding-ada-002",
-      input: "Hello world test embedding",
-    });
-    const res = await handleEmbeddings(req, makeEnv(), {});
-
-    expect(res.status).toBe(200);
-    const body = await res.json();
-    expect(body.object).toBe("list");
-    expect(Array.isArray(body.data)).toBe(true);
-  });
-
-  it("array input → 200 with embeddings data", async () => {
-    const req = makeRequest("POST", {
-      model: "openai/text-embedding-ada-002",
-      input: ["Hello", "World"],
-    });
-    const res = await handleEmbeddings(req, makeEnv(), {});
-
-    expect(res.status).toBe(200);
-    const body = await res.json();
-    expect(body.object).toBe("list");
-  });
-
-  it("delegates to handleEmbeddingsCore with correct args", async () => {
-    const req = makeRequest("POST", {
-      model: "openai/text-embedding-ada-002",
-      input: "Test",
-    });
-    await handleEmbeddings(req, makeEnv(), {});
-
-    expect(handleEmbeddingsCore).toHaveBeenCalledOnce();
-    const callArgs = vi.mocked(handleEmbeddingsCore).mock.calls[0][0];
-    expect(callArgs.body.input).toBe("Test");
-    expect(callArgs.modelInfo.provider).toBe("openai");
-    expect(callArgs.modelInfo.model).toBe("text-embedding-ada-002");
-    expect(callArgs.credentials).toBeDefined();
-  });
-
-  it("response has CORS header from addCorsHeaders wrapper", async () => {
-    const req = makeRequest("POST", {
-      model: "openai/text-embedding-ada-002",
-      input: "Hello",
-    });
-    const res = await handleEmbeddings(req, makeEnv(), {});
-
-    expect(res.headers.get("Access-Control-Allow-Origin")).toBe("*");
-  });
-
-  it("machineId-override path: /{machineId}/v1/embeddings works", async () => {
-    // Direct call with machineId override (old format URL path)
-    const req = new Request(`https://9cli.hxd.app/${MACHINE_ID}/v1/embeddings`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "Authorization": `Bearer ${VALID_API_KEY}`,
-      },
-      body: JSON.stringify({ model: "openai/text-embedding-ada-002", input: "Hello" }),
-    });
-
-    const res = await handleEmbeddings(req, makeEnv(), {}, MACHINE_ID);
-    expect(res.status).toBe(200);
-  });
-});
-
-// ─── Tests: Rate limiting ──────────────────────────────────────────────────────
-
-describe("handleEmbeddings — rate limit fallback", () => {
-  beforeEach(() => {
-    vi.mocked(extractBearerToken).mockReturnValue(VALID_API_KEY);
-    vi.mocked(parseApiKey).mockResolvedValue({ machineId: MACHINE_ID, keyId: "key01", isNewFormat: true });
-    vi.mocked(getModelInfoCore).mockResolvedValue({ provider: "openai", model: "text-embedding-ada-002" });
-    vi.mocked(saveMachineData).mockResolvedValue(undefined);
-  });
-
-  afterEach(() => {
-    vi.clearAllMocks();
-  });
-
-  it("all provider accounts rate-limited → 503 with Retry-After header", async () => {
-    const rateLimitedUntil = new Date(Date.now() + 60000).toISOString(); // 60s from now
-    vi.mocked(getMachineData).mockResolvedValue(makeMachineData({
-      providers: {
-        "conn-001": {
-          provider: "openai",
-          apiKey: "sk-key",
-          isActive: true,
-          priority: 1,
-          status: "unavailable",
-          rateLimitedUntil,  // rate-limited
-          lastError: "Rate limit exceeded",
-          errorCode: 429,
-          backoffLevel: 1,
-        },
-      },
-    }));
-
-    const req = makeRequest("POST", { model: "openai/text-embedding-ada-002", input: "hello" });
-    const res = await handleEmbeddings(req, makeEnv(), {});
-
-    expect(res.status).toBe(429);
-    expect(res.headers.get("Retry-After")).toBeDefined();
-    const retryAfter = parseInt(res.headers.get("Retry-After"));
-    expect(retryAfter).toBeGreaterThan(0);
-  });
-
-  it("provider account not found → 400 No credentials", async () => {
-    vi.mocked(getMachineData).mockResolvedValue(makeMachineData({
-      providers: {}, // no providers
-    }));
-
-    const req = makeRequest("POST", { model: "openai/text-embedding-ada-002", input: "hello" });
-    const res = await handleEmbeddings(req, makeEnv(), {});
-
-    expect(res.status).toBe(400);
-    const body = await res.json();
-    expect(body.error.message).toMatch(/no credentials/i);
-  });
-
-  it("core returns non-fallback error → propagates error response directly", async () => {
-    vi.mocked(getMachineData).mockResolvedValue(makeMachineData());
-    vi.mocked(handleEmbeddingsCore).mockResolvedValue({
-      success: false,
-      status: 400,
-      error: "input must be a string or array",
-      response: new Response(
-        JSON.stringify({ error: { message: "input must be a string or array" } }),
-        { status: 400, headers: { "Content-Type": "application/json" } }
-      ),
-    });
-
-    const req = makeRequest("POST", { model: "openai/text-embedding-ada-002", input: "hello" });
-    const res = await handleEmbeddings(req, makeEnv(), {});
-
-    // Non-fallback error (400) should not trigger account cycle; returns error directly
-    expect(res.status).toBe(400);
-  });
-
-  it("core returns 429 → marks account unavailable, then no more accounts → 503", async () => {
-    vi.mocked(getMachineData).mockResolvedValue(makeMachineData());
-    vi.mocked(handleEmbeddingsCore).mockResolvedValue({
-      success: false,
-      status: 429,
-      error: "Rate limit exceeded",
-      response: new Response(
-        JSON.stringify({ error: { message: "Rate limit exceeded" } }),
-        { status: 429, headers: { "Content-Type": "application/json" } }
-      ),
-    });
-
-    const req = makeRequest("POST", { model: "openai/text-embedding-ada-002", input: "hello" });
-    const res = await handleEmbeddings(req, makeEnv(), {});
-
-    // After fallback loop exhausts accounts
-    expect([429, 503]).toContain(res.status);
-  });
-});
-
-// ─── Tests: machineId-override (old-format URL path) ─────────────────────────
-
-describe("handleEmbeddings — machineId override path", () => {
-  beforeEach(() => {
-    // When machineId is provided via URL, no apiKey parsing needed for machineId
-    vi.mocked(getMachineData).mockResolvedValue(makeMachineData());
-    vi.mocked(getModelInfoCore).mockResolvedValue({ provider: "openai", model: "text-embedding-ada-002" });
-    vi.mocked(handleEmbeddingsCore).mockResolvedValue({
-      success: true,
-      response: new Response(JSON.stringify(VALID_EMBEDDING_RESPONSE_BODY), {
-        status: 200,
-        headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" },
-      }),
-    });
-    vi.mocked(saveMachineData).mockResolvedValue(undefined);
-  });
-
-  afterEach(() => {
-    vi.clearAllMocks();
-  });
-
-  it("with machineIdOverride, still validates API key via Authorization header", async () => {
-    // Key IS in the machine's apiKeys → should succeed
-    const req = new Request(`https://9cli.hxd.app/${MACHINE_ID}/v1/embeddings`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "Authorization": `Bearer ${VALID_API_KEY}`,
-      },
-      body: JSON.stringify({ model: "openai/text-embedding-ada-002", input: "test" }),
-    });
-
-    const res = await handleEmbeddings(req, makeEnv(), {}, MACHINE_ID);
-    expect(res.status).toBe(200);
-  });
-
-  it("with machineIdOverride, wrong API key → 401", async () => {
-    vi.mocked(getMachineData).mockResolvedValue(makeMachineData({
-      apiKeys: [{ key: "sk-correct-key" }],
-    }));
-
-    const req = new Request(`https://9cli.hxd.app/${MACHINE_ID}/v1/embeddings`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "Authorization": "Bearer sk-wrong-key",
-      },
-      body: JSON.stringify({ model: "openai/text-embedding-ada-002", input: "test" }),
-    });
-
-    const res = await handleEmbeddings(req, makeEnv(), {}, MACHINE_ID);
-    expect(res.status).toBe(401);
+  it("excludes the limited account and records only the successful retry", async () => {
+    const second = { connectionId: "second", connectionName: "Fixture two" };
+    getProviderCredentials.mockResolvedValueOnce(second);
+    markAccountUnavailable.mockResolvedValue({ shouldFallback: true });
+    providerFetch.mockResolvedValueOnce(Response.json({ error: { message: "Busy" } }, { status: 429 }));
+    const response = await post();
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual(RESULT);
+    expect(providerFetch).toHaveBeenCalledTimes(2);
+    expect(getProviderCredentials).toHaveBeenNthCalledWith(2, PROVIDER, new Set([ACCOUNT.connectionId]), NAME);
+    expect(clearAccountError).toHaveBeenCalledExactlyOnceWith(second.connectionId, second, NAME);
+    expect(saveRequestUsage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ connectionId: second.connectionId }));
   });
 });

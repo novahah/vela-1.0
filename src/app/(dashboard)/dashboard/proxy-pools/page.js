@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState, useRef } from "react";
+import { useEffect, useMemo, useState, useRef } from "react";
 import { Badge, Button, Card, CardSkeleton, Input, Modal, Toggle, ConfirmModal } from "@/shared/components";
 import { useNotificationStore } from "@/store/notificationStore";
 import { filterProxyPools, getVisibleProxyPoolSelection, updateProxyPoolSelection } from "@/shared/utils/proxyPoolSelection";
@@ -26,6 +26,17 @@ function normalizeFormData(data = {}) {
     isActive: data.isActive !== false,
     strictProxy: data.strictProxy === true,
   };
+}
+
+async function loadProxyPools() {
+  try {
+    const res = await fetch("/api/proxy-pools?includeUsage=true", { cache: "no-store" });
+    const data = await res.json();
+    return res.ok ? data.proxyPools || [] : null;
+  } catch (error) {
+    console.log("Error fetching proxy pools:", error);
+    return null;
+  }
 }
 
 export default function ProxyPoolsPage() {
@@ -75,23 +86,25 @@ export default function ProxyPoolsPage() {
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, [showRelayMenu]);
 
-  const fetchProxyPools = useCallback(async () => {
-    try {
-      const res = await fetch("/api/proxy-pools?includeUsage=true", { cache: "no-store" });
-      const data = await res.json();
-      if (res.ok) {
-        setProxyPools(data.proxyPools || []);
-      }
-    } catch (error) {
-      console.log("Error fetching proxy pools:", error);
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+  const poolRequest = useRef(0);
+  const fetchProxyPools = async () => {
+    const request = ++poolRequest.current;
+    const pools = await loadProxyPools();
+    if (!pools || request !== poolRequest.current) return;
+    setProxyPools(pools);
+    setSelectedIds((prev) => getVisibleProxyPoolSelection(pools, prev));
+  };
 
   useEffect(() => {
-    fetchProxyPools();
-  }, [fetchProxyPools]);
+    let cancelled = false;
+    const request = ++poolRequest.current;
+    loadProxyPools().then((pools) => {
+      if (cancelled) return;
+      if (pools && request === poolRequest.current) setProxyPools(pools);
+      setLoading(false);
+    });
+    return () => { cancelled = true; };
+  }, []);
 
   const resetForm = () => {
     setEditingProxyPool(null);
@@ -159,6 +172,7 @@ export default function ProxyPoolsPage() {
           const res = await fetch(`/api/proxy-pools/${proxyPool.id}`, { method: "DELETE" });
           if (res.ok) {
             setProxyPools((prev) => prev.filter((item) => item.id !== proxyPool.id));
+            setSelectedIds((prev) => prev.filter((id) => id !== proxyPool.id));
             notify.success("Proxy pool deleted");
             return;
           }
@@ -347,11 +361,6 @@ export default function ProxyPoolsPage() {
       notify.success(`Health check done. Alive: ${alive}, Dead: ${deadIds.length}`);
     }
   };
-
-  // Cleanup selectedIds when pools change
-  useEffect(() => {
-    setSelectedIds((prev) => prev.filter((id) => proxyPools.some((p) => p.id === id)));
-  }, [proxyPools]);
 
   const openBatchImportModal = () => {
     setBatchImportText("");
@@ -993,7 +1002,7 @@ export default function ProxyPoolsPage() {
             value={cloudflareForm.apiToken}
             onChange={(e) => setCloudflareForm((prev) => ({ ...prev, apiToken: e.target.value }))}
             placeholder="your-cloudflare-api-token"
-            hint={<>Requires "Workers Scripts: Edit" permission. <a href="https://dash.cloudflare.com/profile/api-tokens" target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">Get token →</a></>}
+            hint={<>Requires &quot;Workers Scripts: Edit&quot; permission. <a href="https://dash.cloudflare.com/profile/api-tokens" target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">Get token →</a></>}
             type="password"
           />
           <Input

@@ -155,7 +155,7 @@ describe("chatCore provider session forwarding", () => {
       fileURLToPath(new URL("../../open-sse/handlers/chatCore.js", import.meta.url)),
       "utf8",
     );
-    const calls = [...source.matchAll(/executor\.execute\(\{([\s\S]*?)\}\)/g)].map((match) => match[1]);
+    const calls = [...source.matchAll(/executor\.execute\(\{([\s\S]*?)^\s*\}\);/gm)].map((match) => match[1]);
 
     expect(calls).toHaveLength(2);
     for (const call of calls) {
@@ -166,6 +166,21 @@ describe("chatCore provider session forwarding", () => {
 });
 
 describe("upstream stop sequences", () => {
+  it("normalizes native Responses payloads without mutating retry input", async () => {
+    const model = "deepseek-v4-pro";
+    const body = { model, input: "hello", stop: ["end"], max_tokens: 321 };
+    const expected = structuredClone(body);
+    await getExecutor("opencode-go").execute({ model, body, stream: false,
+      credentials: makeCredentials({ runtimeTransport: TRANSPORTS[2] }) });
+    const [url, options] = fetchMock.mock.calls[0];
+    const sent = JSON.parse(options.body);
+    expect(url).toBe(TRANSPORTS[2].baseUrl);
+    expect(sent.input[0].content).toEqual([{ type: "input_text", text: "hello" }]);
+    expect(sent.max_output_tokens).toBe(321);
+    expect(sent).not.toHaveProperty("stop");
+    expect(body).toEqual(expected);
+  });
+
   it.each([
     ["opencode-go", "muse-ember-1.1-free", true],
     ["opencode-go", "muse-ember-1.1-free(high)", true],
@@ -199,10 +214,16 @@ describe("upstream stop sequences", () => {
     expect(result.response.status).toBe(200);
     expect(fetchMock).toHaveBeenCalledOnce();
     const [url, request] = fetchMock.mock.calls[0];
-    if (provider === "opencode-go") expect(url).toBe(TRANSPORTS[0].baseUrl);
     const sent = JSON.parse(request.body);
-    expect(sent.messages).toEqual([{ role: "user", content: "say hello" }]);
-    if (rejectsStop) expect(sent).not.toHaveProperty("stop");
-    else expect(sent.stop).toEqual(stop);
+    if (rejectsStop) {
+      expect(url).toBe(TRANSPORTS[2].baseUrl);
+      expect(sent.input).toEqual([{ type: "message", role: "user", content: [{ type: "input_text", text: "say hello" }] }]);
+      expect(sent).not.toHaveProperty("messages");
+      expect(sent).not.toHaveProperty("stop");
+    } else {
+      if (provider === "opencode-go") expect(url).toBe(TRANSPORTS[0].baseUrl);
+      expect(sent.messages).toEqual([{ role: "user", content: "say hello" }]);
+      expect(sent.stop).toEqual(stop);
+    }
   });
 });

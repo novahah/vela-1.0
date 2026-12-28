@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { buildCards, splitCards } from "@/app/(dashboard)/dashboard/providers/catalogView.js";
+import { nextConnectionName } from "@/shared/utils/bulkAdd.js";
 import { unavailableResponse } from "open-sse/utils/error.js";
 const source = path => readFileSync(new URL(`../../src/app/(dashboard)/dashboard/${path}`, import.meta.url), "utf8");
 
@@ -14,6 +15,16 @@ describe("Vela 1.0 controls", () => {
     expect(sections[0].items[0]).toMatchObject({ state:"off",info:{savedOnly:true} });
     expect(sections[1].items[0].info.protocol).toBe("Responses");
     expect(sections.flatMap(s=>s.items)).toHaveLength(cards.length);
+  });
+  it("unmounts the whole API-key draft on close and starts fresh per provider", () => {
+    // The dialog alone used to unmount, leaving single and bulk credentials in its parent.
+    const modal = source("providers/[id]/AddApiKeyModal.js");
+    const wrapper = modal.slice(modal.indexOf("export default function"), modal.indexOf("function ApiKeyForm("));
+    expect(wrapper).toContain("if (!isOpen || !props.provider) return null;");
+    expect(wrapper).toContain("<ApiKeyForm key={props.provider}");
+    expect(wrapper).not.toContain("useState(");
+    expect(modal).toContain("name: nextConnectionName(providerName || provider, existingNames)");
+    expect(nextConnectionName("Local", ["local 1", "Local 3"])).toBe("Local 2");
   });
   it("exposes model panels and imports only reviewed Markdown in the editor", () => {
     const editor=source("agent-profiles/Instructions.js");

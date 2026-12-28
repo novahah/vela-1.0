@@ -128,8 +128,30 @@ describe("cache marker budget and single-block content", () => {
       ],
     }, false);
     expect(out.messages.some(m => JSON.stringify(m.content).includes("u1"))).toBe(true); // base: dropped
-    const img = out.messages.find(m => m.role === "assistant");
-    expect(JSON.stringify(img.content)).toContain("image_url"); // base: dropped
+    expect(out.messages).toEqual([
+      { role: "user", content: "u1" },
+      { role: "user", content: [
+        text("[Image from previous assistant turn]"),
+        { type: "image_url", image_url: { url: "data:image/png;base64,iVBORw0KGgo=" } },
+      ] },
+    ]);
+  });
+
+  it("moves assistant images after associated tool replies without changing the source", () => {
+    const image = { type: "image", source: { type: "url", url: "https://example.invalid/fixture.png" } };
+    const body = { messages: [
+      { role: "user", content: text("hello") },
+      { role: "assistant", content: [text("look"), image, { type: "tool_use", id: "call_1", name: "inspect", input: {} }] },
+      { role: "user", content: { type: "tool_result", tool_use_id: "call_1", content: "done" } },
+      { role: "user", content: "continue" },
+    ] };
+    const original = structuredClone(body);
+    const { messages } = claudeToOpenAIRequest("m", body, false);
+    expect(body).toEqual(original);
+    expect(messages.map(m => m.role)).toEqual(["user", "assistant", "tool", "user", "user"]);
+    expect(messages[1]).toMatchObject({ content: "look", tool_calls: [{ id: "call_1" }] });
+    expect(messages[2]).toMatchObject({ tool_call_id: "call_1", content: "done" });
+    expect(messages[3].content[1]).toEqual({ type: "image_url", image_url: { url: image.source.url } });
   });
 
   it("keeps a bare-object user turn folded with a mid-conversation system message", () => {

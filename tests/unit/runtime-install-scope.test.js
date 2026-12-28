@@ -13,8 +13,9 @@ let bin;
 beforeEach(() => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), "vela-cli-"));
   env = {
-    ...process.env, HOME: root, USERPROFILE: root, APPDATA: root, DATA_DIR: "", NODE_PATH: "",
-    XDG_CONFIG_HOME: path.join(root, "config"), npm_config_offline: "true", VELA_API_KEY: "",
+    HOME: root, USERPROFILE: root, APPDATA: root, DATA_DIR: "", NODE_PATH: "",
+    XDG_CONFIG_HOME: path.join(root, "config"), npm_config_offline: "true",
+    VELA_PREVIEW: "1", OPENCODE_INFINITE: "0", VELA_CHECK_UPDATES: "0",
   };
   const cli = path.join(root, "cli");
   fs.mkdirSync(cli);
@@ -51,14 +52,17 @@ describe("private Vela distribution", () => {
   it("help, version and invalid commands work without server, dependencies or writes", () => {
     const help = run("--help");
     expect(help.status).toBe(0);
-    expect(help.stdout).toContain("Usage: vela");
+    expect(help.stdout).toContain("Cách dùng: vela [tùy chọn]");
+    expect(help.stdout).toContain("--port <port>");
+    expect(help.stdout).toContain("--no-browser");
     expect(help.stdout).not.toMatch(/9router|connect|update/i);
     expect(run("--version").stdout).toMatch(/^\d+\.\d+\.\d+/);
     expect(run("show", "--help").stdout).toContain("vela show");
     expect(run("xai", "video", "--help").stdout).toContain("vela xai video");
-    expect(run("connect").status).toBe(1);
-    expect(run("--port", "65536").status).toBe(1);
-    expect(run("--port", "20128oops").status).toBe(1);
+    expect(run("connect")).toMatchObject({ status: 1, stderr: expect.stringContaining("Không rõ lệnh hoặc tùy chọn") });
+    for (const port of ["65536", "20128oops"]) {
+      expect(run("--port", port)).toMatchObject({ status: 1, stderr: expect.stringContaining("Cần --port trong khoảng 1–65535") });
+    }
     expect(run().stderr).toContain("npm run cli:pack");
     expect(fs.readdirSync(root)).toEqual(["cli"]);
   });
@@ -86,7 +90,9 @@ describe("private Vela distribution", () => {
     serverFixture("console.error('EADDRINUSE'); process.exitCode = 1;");
     const result = run("--port", "21234");
     expect(result.status).toBe(1);
-    expect(result.stderr).toContain("different --port");
+    expect(result.stderr).toContain("Cổng 21234 đang được sử dụng.");
+    expect(result.stderr).toContain("Tiến trình khác vẫn được giữ nguyên.");
+    expect(result.stderr).toContain("Hãy chọn --port khác.");
     expect(result.stdout).not.toContain("/dashboard");
   });
 });

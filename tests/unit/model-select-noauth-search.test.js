@@ -11,15 +11,17 @@ describe("no-auth search providers in model selection (#3269)", () => {
     expect(collectModelValues(groups)).toContain("searxng");
   });
 
-  it("keeps credentialed search providers gated on a connection", () => {
+  it("offers connected Gemini search alongside SearXNG but excludes non-Vela providers", () => {
     const empty = buildModelGroups({ kindFilter: "webSearch", connections: [] });
+    expect(empty.gemini).toBeUndefined();
     expect(empty.tavily).toBeUndefined();
 
     const connected = buildModelGroups({
       kindFilter: "webSearch",
-      connections: [{ provider: "tavily", isActive: true }],
+      connections: [{ provider: "gemini", isActive: true }, { provider: "tavily", isActive: true }],
     });
-    expect(collectModelValues(connected)).toContain("tavily");
+    expect(collectModelValues(connected)).toContain("gemini");
+    expect(connected.tavily).toBeUndefined();
     expect(collectModelValues(connected)).toContain("searxng");
   });
 

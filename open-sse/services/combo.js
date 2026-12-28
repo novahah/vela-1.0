@@ -7,6 +7,7 @@ import { classifyClaudeError } from "../utils/claudeCloaking.js";
 import { unavailableResponse } from "../utils/error.js";
 import { CAPABILITY_TIER, createCapabilityRanker } from "./capacityAdapter.js";
 import { parseModel } from "./model.js";
+import { RESPONSES_TOOL } from "../translator/schema/blocks.js";
 import { extractTextContent } from "../translator/formats/gemini.js";
 import { peekStreamForContent, reconstructStream, isNoRetryFinish } from "./emptyFailover.js";
 import {
@@ -209,8 +210,19 @@ export function detectRequiredCapabilities(body) {
   const contents = body.contents || body.request?.contents;                      // gemini / antigravity
   for (const c of trailingUserItems(contents)) scanContent(c.parts);
 
-  // search: temporarily disabled in auto-switch (feature not wired yet).
+  if (Array.isArray(body.tools) && body.tools.some(tool =>
+    tool?.type === RESPONSES_TOOL.WEB_SEARCH || tool?.type === RESPONSES_TOOL.WEB_SEARCH_PREVIEW)) {
+    required.add("search");
+  }
 
+  return required;
+}
+
+// Hosted search availability is provider-specific; only route on input
+// modalities until the model catalog can rank search consistently.
+export function routingCapabilities(body) {
+  const required = detectRequiredCapabilities(body);
+  required.delete("search");
   return required;
 }
 
@@ -468,7 +480,7 @@ export async function handleComboChat({
   let rank = null;
   // Auto-switch: float models that satisfy the request's required capabilities to the front.
   if (autoSwitch) {
-    const required = detectRequiredCapabilities(body);
+    const required = routingCapabilities(body);
     if (required.size > 0) {
       rank = capabilityRank || createCapabilityRanker(required, comboLookup);
       const reordered = reorderByCapabilities(rotatedModels, required, comboLookup, rank);

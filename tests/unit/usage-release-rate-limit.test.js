@@ -43,7 +43,7 @@ const { releaseRateLimitFromUsage, getProviderCredentials } = await import("@/ss
 const MIN = 60_000;
 const at = (ms) => new Date(Date.now() + ms).toISOString();
 const READ_STARTED = Date.now();
-const CLEARED_STATUS = { testStatus: "active", lastError: null, errorCode: null, lastErrorAt: null, backoffLevel: 0 };
+const CLEARED_STATUS = { testStatus: "active", lastError: null, lastErrorModel: null, errorCode: null, lastErrorAt: null, backoffLevel: 0 };
 
 const limited = (extra = {}) => ({
   id: "acc-1",

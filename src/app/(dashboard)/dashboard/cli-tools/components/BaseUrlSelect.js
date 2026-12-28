@@ -56,9 +56,10 @@ export default function BaseUrlSelect({
     return subscribePresets(sync);
   }, []);
 
-  useEffect(() => {
-    if (pickerOpen) setDraftUrl("");
-  }, [pickerOpen]);
+  const openPicker = () => {
+    setDraftUrl("");
+    setPickerOpen(true);
+  };
 
   const options = useMemo(
     () => buildOptions({ requiresExternalUrl, tunnelEnabled, tunnelPublicUrl, tailscaleEnabled, tailscaleUrl, savedPresets, withV1 }),
@@ -104,7 +105,7 @@ export default function BaseUrlSelect({
     <div className="min-w-0">
       <button
         type="button"
-        onClick={() => setPickerOpen(true)}
+        onClick={openPicker}
         aria-haspopup="dialog"
         aria-expanded={pickerOpen}
         aria-label={`Endpoint: ${displayValue}`}

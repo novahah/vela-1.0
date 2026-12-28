@@ -1,10 +1,15 @@
-import test from "node:test";
+import { test, vi } from "vitest";
 import assert from "node:assert/strict";
 import { stripUnsupportedParams } from "../../open-sse/translator/concerns/paramSupport.js";
 import nvidiaConfig from "../../open-sse/providers/registry/nvidia.js";
 import { DefaultExecutor } from "../../open-sse/executors/default.js";
 import { checkFallbackError } from "../../open-sse/services/accountFallback.js";
 import { getCapabilitiesForModel } from "../../open-sse/providers/capabilities.js";
+
+// Request transforms do not need the global fetch wrapper or network transports.
+vi.mock("open-sse/utils/proxyFetch.js", () => ({ proxyAwareFetch: vi.fn() }));
+vi.mock("open-sse/services/oauthCredentialManager.js", () => ({ shouldRefreshCredentials: vi.fn() }));
+vi.mock("open-sse/services/claudeTlsClient.js", () => ({}));
 
 test("NVIDIA transport quirks declare dropClientMetadata and timeoutMs", () => {
   assert.equal(nvidiaConfig.transport.quirks?.dropClientMetadata, true);

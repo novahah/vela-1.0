@@ -16,6 +16,7 @@ import { translate } from "@/i18n/runtime";
 import { mergeCatalogModels, supportsLiveCatalog } from "@/shared/utils/selectableModels";
 import { fetchSuggestedModels } from "@/shared/utils/providerModelsFetcher";
 import { applyQoderModelNames, getProviderCustomModelRows } from "@/shared/utils/providerCustomModels";
+import useProviderResource from "../useProviderResource";
 import ModelRow from "./ModelRow";
 import PassthroughModelsSection from "./PassthroughModelsSection";
 import CompatibleModelsSection from "./CompatibleModelsSection";
@@ -87,11 +88,7 @@ export default function ProviderDetailPage() {
   const [autoPing, setAutoPing] = useState({ enabled: false, connections: {}, schedules: {} });
   const [scheduleConnection, setScheduleConnection] = useState(null);
   const [suggestions, setSuggestions] = useState(null);
-  const [liveModels, setLiveModels] = useState([]);
-  const [refreshingModels, setRefreshingModels] = useState(false);
-  const [lastModelSync, setLastModelSync] = useState(null);
-  const catalogRequest = useRef(0);
-  const [liveModelsError, setLiveModelsError] = useState(null);
+  const [catalog, setCatalog] = useState(null);
   const [kiloFreeModels, setKiloFreeModels] = useState([]);
   const [disabledModelIds, setDisabledModelIds] = useState([]);
   const [confirmState, setConfirmState] = useState(null);
@@ -179,8 +176,9 @@ export default function ProviderDetailPage() {
   const staticModels = getModelsByProviderId(providerId);
   const catalogConnection = connections.find((conn) => conn.provider === providerId && supportsLiveCatalog(conn));
   const catalogId = catalogConnection?.id;
-  const catalogUpdatedAt = catalogConnection?.updatedAt;
-  const sourceModels = catalogId && liveModels.length ? liveModels : staticModels;
+  const catalogKey = JSON.stringify([providerId, catalogId, catalogConnection?.updatedAt]);
+  const currentCatalog = catalogId && catalog?.key === catalogKey ? catalog : null;
+  const sourceModels = currentCatalog?.models?.length ? currentCatalog.models : staticModels;
   const models = applyQoderModelNames(
     connections.length && !isVelaProvider(providerId) ? sourceModels : velaCatalogModels(providerId, sourceModels),
     customModels, getProviderAlias(providerId)
@@ -508,42 +506,42 @@ export default function ProviderDetailPage() {
     return () => { cancelled = true; };
   }, [fetchConnections, fetchAliases, fetchCustomModels, fetchDisabledModels]);
 
-  const loadCatalog = useCallback(async (force = false) => {
-    const requestId = ++catalogRequest.current;
-    setRefreshingModels(!!catalogId);
-    setLiveModelsError(null);
-    if (!force) {
-      setLiveModels([]);
-      setLastModelSync(null);
-    }
-    if (!catalogId) return;
+  const readCatalog = useCallback(async (force) => {
+    if (!catalogId) return null;
     try {
       const response = await fetch(`/api/providers/${encodeURIComponent(catalogId)}/models`, {
         method: force ? "POST" : "GET", cache: "no-store",
       });
       const data = await response.json();
-      if (requestId !== catalogRequest.current) return;
       if (!response.ok || data.provider !== providerId) throw new Error(data.error || "Could not load models");
-      if (data.warning) setLiveModelsError(data.warning);
-      if (data.syncedAt) setLastModelSync(data.syncedAt);
-      if (!data.models?.length) return;
       const prefixed = ["nous", "qoder", "qoder-cn"].includes(providerId);
-      const models = data.models.map((model) => prefixed && model.id.startsWith(`${providerId}/`)
+      const models = data.models?.map((model) => prefixed && model.id.startsWith(`${providerId}/`)
         ? { ...model, id: model.id.slice(providerId.length + 1) }
         : model);
-      setLiveModels(mergeCatalogModels(providerId, models));
+      return {
+        key: catalogKey, force, error: data.warning, syncedAt: data.syncedAt,
+        models: models?.length ? mergeCatalogModels(providerId, models) : null,
+      };
     } catch (error) {
-      if (requestId === catalogRequest.current) setLiveModelsError(error.message);
-    } finally {
-      if (requestId === catalogRequest.current) setRefreshingModels(false);
+      return { key: catalogKey, force, error: error.message };
     }
-  }, [catalogId, providerId]);
+  }, [catalogId, catalogKey, providerId]);
 
-  useEffect(() => {
-    let cancelled = false;
-    queueMicrotask(() => { if (!cancelled) loadCatalog(); });
-    return () => { cancelled = true; catalogRequest.current++; };
-  }, [loadCatalog, catalogUpdatedAt]);
+  const applyCatalog = useCallback((result) => {
+    setCatalog((previous) => {
+      if (!result?.force || previous?.key !== result.key) return result;
+      // A manual refresh with no new models keeps the existing catalog visible.
+      return {
+        ...result,
+        models: result.models || previous.models,
+        syncedAt: result.syncedAt || previous.syncedAt,
+      };
+    });
+  }, []);
+  const { refresh: refreshCatalog, refreshing } = useProviderResource(readCatalog, applyCatalog);
+  const refreshingModels = !!catalogId && (!currentCatalog || refreshing);
+  const lastModelSync = currentCatalog?.syncedAt;
+  const liveModelsError = !refreshing && currentCatalog?.error;
 
   const suggestedModels = !catalogId && suggestions?.provider === providerId ? suggestions.models : [];
 
@@ -1919,7 +1917,7 @@ export default function ProviderDetailPage() {
                         {translate("Last sync")} {new Date(lastModelSync).toLocaleString()}
                       </span>
                     )}
-                    <Button size="sm" variant="secondary" icon="refresh" disabled={refreshingModels} onClick={() => loadCatalog(true)}>
+                    <Button size="sm" variant="secondary" icon="refresh" disabled={refreshingModels} onClick={refreshCatalog}>
                       {refreshingModels ? translate("Syncing...") : translate("Refresh")}
                     </Button>
                   </>

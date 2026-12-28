@@ -17,7 +17,12 @@ for (const entry of REGISTRY) {
 }
 
 export function parseModel(modelStr) {
-  const parsed = parseModelCore(modelStr);
+  // Built-in provider prefixes are case-insensitive; preserve the model id
+  // and the exact spelling of any user-defined node prefix.
+  const slash = typeof modelStr === "string" ? modelStr.indexOf("/") : -1;
+  const prefix = slash > 0 ? modelStr.slice(0, slash).toLowerCase() : "";
+  const parsed = parseModelCore(RESERVED_PROVIDER_PREFIXES.has(prefix)
+    ? prefix + modelStr.slice(slash) : modelStr);
   if (parsed?.providerAlias && LOCAL_PROVIDER_ALIASES[parsed.providerAlias]) {
     return { ...parsed, provider: LOCAL_PROVIDER_ALIASES[parsed.providerAlias] };
   }

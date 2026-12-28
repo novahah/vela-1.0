@@ -1,6 +1,14 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+// The provider index imports the full engine only to install its global transport.
+vi.mock("open-sse/index.js", () => ({}));
+vi.mock("../../open-sse/utils/proxyFetch.js", () => ({
+  proxyAwareFetch: (...args) => globalThis.fetch(...args),
+  default: (...args) => globalThis.fetch(...args),
+}));
 
 describe("xai/oauth service", () => {
+  afterEach(() => vi.unstubAllGlobals());
   beforeEach(() => {
     vi.resetModules();
     vi.restoreAllMocks();

@@ -1,6 +1,6 @@
 import { beforeEach, describe, it, expect, vi } from "vitest";
 import {
-  detectRequiredCapabilities, reorderByCapabilities, handleComboChat, resetComboRotation,
+  detectRequiredCapabilities, routingCapabilities, reorderByCapabilities, handleComboChat, resetComboRotation,
   getStickyComboModel, setStickyComboModel,
 } from "../../open-sse/services/combo.js";
 
@@ -38,11 +38,19 @@ describe("detectRequiredCapabilities", () => {
     expect(r.has("vision")).toBe(true);
   });
 
-  it("web_search tool -> search", () => {
-    const r = detectRequiredCapabilities({ messages: [{ role: "user", content: "q" }], tools: [
-      { type: "web_search" },
-    ] });
-    expect(r.has("search")).toBe(true);
+  it.each(["web_search", "web_search_preview"])("detects hosted %s without forcing a model change", type => {
+    const body = { messages: [{ role: "user", content: "q" }], tools: [{ type }] };
+    expect(detectRequiredCapabilities(body).has("search")).toBe(true);
+    const r = routingCapabilities(body);
+    const models = ["openai/gpt-4o", "gemini/gemini-2.5-flash"];
+    expect(r.size).toBe(0);
+    expect(reorderByCapabilities(models, r)).toBe(models);
+  });
+
+  it("keeps image demand alongside search and ignores user-defined functions", () => {
+    const body = { tools: [{ type: "web_search" }], input: [{ role: "user", content: [{ type: "input_image", image_url: "x" }] }] };
+    expect(routingCapabilities(body)).toEqual(new Set(["vision"]));
+    expect(detectRequiredCapabilities({ tools: [{ type: "function", function: { name: "web_search" } }] }).size).toBe(0);
   });
 
   it("responses input_image -> vision", () => {

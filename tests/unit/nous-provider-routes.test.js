@@ -1,12 +1,15 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
+  NOUS_MODELS_URL,
   NOUS_CHAT_COMPLETIONS_URL,
   NOUS_VALIDATION_MODEL,
 } from "../../open-sse/services/nous.js";
 import { parseModel } from "../../open-sse/services/model.js";
 
 const mocks = vi.hoisted(() => ({
+  catalogs: new Map(),
+  connection: { id: "nous-connection", provider: "nous", isActive: true, apiKey: "portal-key" },
   getProviderConnectionById: vi.fn(),
   getProviderConnectionByIdFromModels: vi.fn(),
   updateProviderConnection: vi.fn(),
@@ -30,7 +33,20 @@ vi.mock("@/models", () => ({
   getProviderConnectionById: mocks.getProviderConnectionByIdFromModels,
 }));
 
+vi.mock("@/lib/db/repos/connectionsRepo.js", () => ({
+  getProviderConnections: async ({ provider }) => provider === "nous" ? [mocks.connection] : [],
+  readProviderCatalogs: async () => mocks.catalogs,
+  saveProviderCatalog: async (conn, entry) => {
+    mocks.catalogs.set(conn.provider, structuredClone(entry));
+    return true;
+  },
+}));
+vi.mock("@/lib/disabledModelsDb", () => ({ getDisabledModels: async () => ({ oc: ["*"] }) }));
 vi.mock("@/lib/localDb", () => ({
+  getProviderConnections: async () => [mocks.connection],
+  getModelAliases: async () => ({}),
+  getCustomModels: async () => [],
+  getCombos: async () => [],
   getProviderConnectionById: mocks.getProviderConnectionById,
   updateProviderConnection: mocks.updateProviderConnection,
 }));
@@ -46,7 +62,8 @@ vi.mock("@/lib/network/proxyTest", () => ({
 const originalFetch = global.fetch;
 const { POST: validateProvider } = await import("../../src/app/api/providers/validate/route.js");
 const { testSingleConnection } = await import("../../src/app/api/providers/[id]/test/testUtils.js");
-const { GET: listProviderModels } = await import("../../src/app/api/providers/[id]/models/route.js");
+const { buildModelsList } = await import("@/app/api/v1/models/route.js");
+const { GET: listProviderModels, POST: refreshModels } = await import("../../src/app/api/providers/[id]/models/route.js");
 
 const makeResponse = (status) => new Response(JSON.stringify({ status }), {
   status,
@@ -62,6 +79,8 @@ const makeValidationRequest = () => new Request("http://localhost/api/providers/
 describe("Nous route wiring (API key + OAuth)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.catalogs.clear();
+    delete mocks.connection.providerSpecificData;
     global.fetch = vi.fn();
     mocks.resolveConnectionProxyConfig.mockResolvedValue({});
     mocks.testProxyUrl.mockResolvedValue({ ok: true });
@@ -195,7 +214,11 @@ describe("Nous route wiring (API key + OAuth)", () => {
     );
     const payload = await response.json();
 
+    expect(global.fetch).toHaveBeenCalledWith(NOUS_MODELS_URL, expect.objectContaining({
+      headers: expect.objectContaining({ Authorization: "Bearer portal-key" }),
+    }));
     expect(payload).toMatchObject({
+      syncedAt: expect.any(Number),
       provider: "nous",
       connectionId: "nous-connection",
       models: [{
@@ -209,5 +232,46 @@ describe("Nous route wiring (API key + OAuth)", () => {
       provider: "nous",
       model: "poolside/laguna-s-2.1:free",
     });
+  });
+
+  it("keeps pricing evidence when selecting saved Nous models for free discovery", async () => {
+    global.fetch.mockResolvedValueOnce(Response.json({ data: [
+      { id: "vendor/zero", pricing: { prompt: "0.00", completion: 0, extra: "not-catalog-data" } },
+      { id: "vendor/malformed:free", pricing: { request: { invalid: true } } },
+      { id: "vendor/missing", pricing: { prompt: "0" } },
+      { id: "vendor/paid:free", pricing: { prompt: "0", completion: "0", request: "0.01" } },
+      { id: "vendor/flag:free", isFree: false },
+      { id: "vendor/paid-tier:free", tier: "paid" },
+      { id: "vendor/free-tier", tier: "free" },
+      { id: "vendor/normal:free" },
+    ] }));
+    const res = await refreshModels(new Request("http://localhost/api/providers/nous-connection/models", {
+      method: "POST",
+    }), { params: Promise.resolve({ id: mocks.connection.id }) });
+    expect(res.status).toBe(200);
+    const { models } = await res.json();
+    expect(models).toHaveLength(8);
+    expect(models[0].pricing).toEqual({ prompt: "0.00", completion: 0 });
+    expect(mocks.catalogs.get("nous").models[0].id).toBe("vendor/zero");
+    const gateway = await buildModelsList(["llm"]);
+    expect(gateway.map(({ id }) => id)).toEqual([
+      "nous/vendor/zero", "nous/vendor/free-tier", "nous/vendor/normal:free",
+    ]);
+    expect(global.fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("uses saved limits for explicitly enabled IDs without fetching or expanding the selection", async () => {
+    mocks.catalogs.set("nous", { models: [
+      { id: "vendor/selected:free", contextLength: 333000, maxOutputTokens: 7777, isVL: true },
+      { id: "vendor/other:free", contextLength: 4096 },
+      { id: "vendor/encoder:free", kind: "embedding" },
+    ] });
+    mocks.connection.providerSpecificData = { enabledModels: ["nous/vendor/selected:free", "vendor/encoder:free"] };
+    const models = await buildModelsList(["llm"]);
+    expect(models).toMatchObject([{
+      id: "nous/vendor/selected:free", context_length: 333000, max_completion_tokens: 7777,
+      capabilities: { vision: true, contextWindow: 333000, maxOutput: 7777 },
+    }]);
+    expect(global.fetch).not.toHaveBeenCalled();
   });
 });

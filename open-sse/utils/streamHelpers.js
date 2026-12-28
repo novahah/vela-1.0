@@ -23,7 +23,7 @@ export function parseSSELine(line, format = null) {
   }
 
   // Standard SSE format: "data: {...}"
-  if (line.charCodeAt(0) !== 100) return null; // 'd' = 100
+  if (!line.startsWith("data:")) return null;
 
   const data = line.slice(5).trim();
   if (data === "[DONE]") return { done: true };

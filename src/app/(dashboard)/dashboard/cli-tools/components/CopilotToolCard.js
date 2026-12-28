@@ -1,6 +1,7 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
+import { useState } from "react";
+import { useApiKey, useModelAliases, useToolField, useToolStatus } from "./useToolCard";
 import { Card, Button, ModelSelectModal, ManualConfigModal } from "@/shared/components";
 import Image from "next/image";
 import BaseUrlSelect from "./BaseUrlSelect";
@@ -9,59 +10,17 @@ import ApiKeySelect from "./ApiKeySelect";
 import { matchKnownEndpoint } from "./cliEndpointMatch";
 
 export default function CopilotToolCard({ tool, isExpanded, onToggle, baseUrl, apiKeys, activeProviders, requireApiKey, initialStatus, tunnelEnabled, tunnelPublicUrl, tailscaleEnabled, tailscaleUrl }) {
-  const [status, setStatus] = useState(initialStatus || null);
-  const [checking, setChecking] = useState(false);
+  const [status, checking, checkStatus] = useToolStatus(isExpanded, initialStatus, "/api/cli-tools/copilot-settings");
   const [applying, setApplying] = useState(false);
   const [restoring, setRestoring] = useState(false);
   const [message, setMessage] = useState(null);
-  const [selectedApiKey, setSelectedApiKey] = useState("");
+  const [selectedApiKey, setSelectedApiKey] = useApiKey(apiKeys);
   const [customBaseUrl, setCustomBaseUrl] = useState("");
-  const [modelAliases, setModelAliases] = useState({});
+  const modelAliases = useModelAliases(isExpanded);
   const [showManualConfigModal, setShowManualConfigModal] = useState(false);
-  const [selectedModels, setSelectedModels] = useState([]);
+  const entry = Array.isArray(status?.config) ? status.config.find((item) => item.name === "Vela") : null;
+  const [selectedModels, setSelectedModels] = useToolField(entry?.models?.map((model) => model.id) || []);
   const [modalOpen, setModalOpen] = useState(false);
-  const selectedModelsRef = useRef([]);
-
-  useEffect(() => {
-    selectedModelsRef.current = selectedModels;
-  }, [selectedModels]);
-
-  useEffect(() => {
-    if (apiKeys?.length > 0 && !selectedApiKey) {
-      setSelectedApiKey(apiKeys[0].key);
-    }
-  }, [apiKeys, selectedApiKey]);
-
-  useEffect(() => {
-    if (initialStatus) setStatus(initialStatus);
-  }, [initialStatus]);
-
-  useEffect(() => {
-    if (isExpanded) {
-      if (!status) checkStatus();
-      fetchModelAliases();
-    }
-  }, [isExpanded]);
-
-  // Pre-fill from existing config
-  useEffect(() => {
-    if (status?.config && Array.isArray(status.config) && selectedModels.length === 0) {
-      const entry = status.config.find((e) => e.name === "Vela");
-      if (entry?.models?.length > 0) {
-        setSelectedModels(entry.models.map((m) => m.id));
-      }
-    }
-  }, [status]);
-
-  const fetchModelAliases = async () => {
-    try {
-      const res = await fetch("/api/models/alias");
-      const data = await res.json();
-      if (res.ok) setModelAliases(data.aliases || {});
-    } catch (error) {
-      console.log("Error fetching model aliases:", error);
-    }
-  };
 
   const saveModels = async (models) => {
     try {
@@ -97,19 +56,6 @@ export default function CopilotToolCard({ tool, isExpanded, onToggle, baseUrl, a
   const getDisplayUrl = () => customBaseUrl || `${baseUrl}/v1`;
 
   const removeModel = (id) => setSelectedModels((prev) => prev.filter((m) => m !== id));
-
-  const checkStatus = async () => {
-    setChecking(true);
-    try {
-      const res = await fetch("/api/cli-tools/copilot-settings");
-      const data = await res.json();
-      setStatus(data);
-    } catch (error) {
-      setStatus({ error: error.message });
-    } finally {
-      setChecking(false);
-    }
-  };
 
   const handleApply = async () => {
     setApplying(true);
@@ -300,16 +246,10 @@ export default function CopilotToolCard({ tool, isExpanded, onToggle, baseUrl, a
           isOpen={modalOpen}
           onClose={() => {
             setModalOpen(false);
-            saveModels(selectedModelsRef.current);
+            saveModels(selectedModels);
           }}
-          onSelect={(model) => {
-            if (!selectedModels.includes(model.value)) {
-              setSelectedModels([...selectedModels, model.value]);
-            }
-          }}
-          onDeselect={(model) => {
-            setSelectedModels(selectedModels.filter(m => m !== model.value));
-          }}
+          onSelect={({ value }) => setSelectedModels((prev) => prev.includes(value) ? prev : [...prev, value])}
+          onDeselect={({ value }) => removeModel(value)}
           selectedModel={null}
           activeProviders={activeProviders}
           modelAliases={modelAliases}

@@ -1,6 +1,7 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState } from "react";
+import { useApiKey, useModelAliases, useToolField, useToolStatus } from "./useToolCard";
 import { Card, Button, Input, Modal, ManualConfigModal, ComboFormModal, McpMarketplaceModal, ModelSelectModal } from "@/shared/components";
 import Image from "next/image";
 import BaseUrlSelect from "./BaseUrlSelect";
@@ -31,82 +32,25 @@ export default function CoworkToolCard({
   tailscaleUrl,
   initialStatus,
 }) {
-  const [status, setStatus] = useState(initialStatus || null);
-  const [checking, setChecking] = useState(false);
+  const [status, checking, checkStatus] = useToolStatus(isExpanded, initialStatus, ENDPOINT);
   const [applying, setApplying] = useState(false);
   const [restoring, setRestoring] = useState(false);
   const [message, setMessage] = useState(null);
-  const [selectedApiKey, setSelectedApiKey] = useState("");
-  const [selectedModels, setSelectedModels] = useState([]);
+  const [selectedApiKey, setSelectedApiKey] = useApiKey(apiKeys);
+  const [selectedModels, setSelectedModels] = useToolField(status?.cowork?.models || []);
   const [showManualConfigModal, setShowManualConfigModal] = useState(false);
-  const [customBaseUrl, setCustomBaseUrl] = useState("");
-  const [plugins, setPlugins] = useState([]);
-  const [localPlugins, setLocalPlugins] = useState([]);
-  const [customPlugins, setCustomPlugins] = useState([]);
-  const [modelAliases, setModelAliases] = useState({});
+  const [customBaseUrl, setCustomBaseUrl] = useToolField(stripV1(status?.cowork?.baseUrl));
+  const [plugins, setPlugins] = useToolField(
+    status?.cowork?.plugins?.length ? status.cowork.plugins : status?.defaultPlugins || []
+  );
+  const [localPlugins, setLocalPlugins] = useToolField(status?.cowork?.localPlugins || []);
+  const [customPlugins, setCustomPlugins] = useToolField(status?.cowork?.customPlugins || []);
+  const modelAliases = useModelAliases(isExpanded);
   const [comboModalOpen, setComboModalOpen] = useState(false);
   const [modelSelectOpen, setModelSelectOpen] = useState(false);
   const [marketplaceOpen, setMarketplaceOpen] = useState(false);
   const [addMcpOpen, setAddMcpOpen] = useState(false);
   const [addMcpForm, setAddMcpForm] = useState({ name: "", url: "" });
-
-  useEffect(() => {
-    if (apiKeys?.length > 0 && !selectedApiKey) {
-      setSelectedApiKey(apiKeys[0].key);
-    }
-  }, [apiKeys, selectedApiKey]);
-
-  useEffect(() => {
-    if (initialStatus) setStatus(initialStatus);
-  }, [initialStatus]);
-
-  useEffect(() => {
-    if (isExpanded && !status) checkStatus();
-  }, [isExpanded]);
-
-  useEffect(() => {
-    if (!isExpanded) return;
-    fetch("/api/models/alias")
-      .then((r) => r.ok ? r.json() : null)
-      .then((data) => {
-        if (data) setModelAliases(data.aliases || {});
-      })
-      .catch(() => {});
-  }, [isExpanded]);
-
-  useEffect(() => {
-    if (status?.cowork?.models?.length) {
-      setSelectedModels(status.cowork.models);
-    }
-    if (status?.cowork?.baseUrl && !customBaseUrl) {
-      setCustomBaseUrl(stripV1(status.cowork.baseUrl));
-    }
-    // Initialize plugins: from current config, fallback to defaultPlugins
-    if (Array.isArray(status?.cowork?.plugins) && status.cowork.plugins.length > 0) {
-      setPlugins(status.cowork.plugins);
-    } else if (plugins.length === 0 && Array.isArray(status?.defaultPlugins)) {
-      setPlugins(status.defaultPlugins);
-    }
-    if (Array.isArray(status?.cowork?.localPlugins)) {
-      setLocalPlugins(status.cowork.localPlugins);
-    }
-    if (Array.isArray(status?.cowork?.customPlugins) && status.cowork.customPlugins.length > 0) {
-      setCustomPlugins(status.cowork.customPlugins);
-    }
-  }, [status]);
-
-  const checkStatus = async () => {
-    setChecking(true);
-    try {
-      const res = await fetch(ENDPOINT);
-      const data = await res.json();
-      setStatus(data);
-    } catch (error) {
-      setStatus({ installed: false, error: error.message });
-    } finally {
-      setChecking(false);
-    }
-  };
 
   const getEffectiveBaseUrl = () => ensureV1(customBaseUrl);
 
@@ -176,9 +120,7 @@ export default function CoworkToolCard({
         setMessage({ type: "error", text: err.error || "Failed to create combo" });
         return;
       }
-      if (!selectedModels.includes(name)) {
-        setSelectedModels([...selectedModels, name]);
-      }
+      setSelectedModels((prev) => prev.includes(name) ? prev : [...prev, name]);
       setComboModalOpen(false);
       setMessage({ type: "success", text: `Combo "${name}" created and added.` });
     } catch (error) {
@@ -188,8 +130,7 @@ export default function CoworkToolCard({
 
   const handleAddModel = (model) => {
     const value = model?.value || model?.name || model;
-    if (!value || selectedModels.includes(value)) return;
-    setSelectedModels((prev) => [...prev, value]);
+    if (value) setSelectedModels((prev) => prev.includes(value) ? prev : [...prev, value]);
   };
 
   const handleRemoveModel = (model) => {
@@ -221,12 +162,11 @@ export default function CoworkToolCard({
   };
 
   const addPlugin = (p) => {
-    if (plugins.some((x) => x.name === p.name)) return;
-    setPlugins([...plugins, p]);
+    setPlugins((prev) => prev.some((x) => x.name === p.name) ? prev : [...prev, p]);
   };
 
   const removePlugin = (name) => {
-    setPlugins(plugins.filter((p) => p.name !== name));
+    setPlugins((prev) => prev.filter((p) => p.name !== name));
   };
 
   const getManualConfigs = () => {

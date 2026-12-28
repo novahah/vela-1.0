@@ -8,9 +8,10 @@ const db = vi.hoisted(() => ({
   getModelAliases: vi.fn(async () => ({})),
 }));
 
+vi.mock("@/lib/db/repos/connectionsRepo.js", () => ({ readProviderCatalogs: async () => new Map() }));
 vi.mock("@/lib/localDb", () => db);
 vi.mock("@/lib/disabledModelsDb", () => ({
-  getDisabledModels: vi.fn(async () => ({})),
+  getDisabledModels: vi.fn(async () => ({ oc: ["*"] })),
 }));
 
 const { buildModelsList } = await import("../../src/app/api/v1/models/route.js");
@@ -23,21 +24,21 @@ async function listFor(providerId, modelId) {
     providerSpecificData: { enabledModels: [modelId] },
   }]);
   const models = await buildModelsList(["llm"]);
-  return models.find((m) => m.id.endsWith(`/${modelId}`));
+  return models.find((m) => m.id === `${providerId}/${modelId}`);
 }
 
 describe("/v1/models thinking_levels", () => {
   it("publishes the same levels the dashboard picker uses", async () => {
-    const entry = await listFor("claude", "claude-haiku-5-5");
+    const entry = await listFor("gemini", "gemini-3.1-pro-preview");
     expect(entry).toBeDefined();
-    expect(entry.thinking_levels).toEqual(getThinkingLevels("claude", "claude-haiku-5-5"));
+    expect(entry.thinking_levels).toEqual(getThinkingLevels("gemini", "gemini-3.1-pro-preview"));
     expect(entry.thinking_levels.length).toBeGreaterThan(0);
   });
 
   it("omits the field for models without reasoning", async () => {
-    const entry = await listFor("claude", "claude-haiku-4-5-20251001");
-    if (entry && getThinkingLevels("claude", "claude-haiku-4-5-20251001") === null) {
-      expect(entry).not.toHaveProperty("thinking_levels");
-    }
+    const entry = await listFor("groq", "llama-3.3-70b-versatile");
+    expect(entry).toBeDefined();
+    expect(getThinkingLevels("groq", "llama-3.3-70b-versatile")).toBeNull();
+    expect(entry).not.toHaveProperty("thinking_levels");
   });
 });

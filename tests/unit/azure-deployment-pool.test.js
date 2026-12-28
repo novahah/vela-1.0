@@ -12,8 +12,9 @@ const db = vi.hoisted(() => ({
   validateApiKey: vi.fn(),
   updateProviderConnection: vi.fn(),
 }));
+vi.mock("@/lib/db/repos/connectionsRepo.js", () => ({ readProviderCatalogs: async () => new Map() }));
 vi.mock("@/lib/localDb", () => db);
-vi.mock("@/lib/disabledModelsDb", () => ({ getDisabledModels: vi.fn(async () => ({})) }));
+vi.mock("@/lib/disabledModelsDb", () => ({ getDisabledModels: vi.fn(async () => ({ oc: ["*"] })) }));
 vi.mock("@/lib/network/connectionProxy", () => ({
   resolveConnectionProxyConfig: vi.fn(async () => ({})),
   pickProxyPoolId: vi.fn(),
@@ -57,9 +58,18 @@ describe("Azure deployment pools", () => {
     expect(executor.buildUrl("unlisted-model", false, 0, credentials)).toContain("/deployments/fixed-deployment/");
   });
 
-  it("lists deployments from every active pool and normalizes the UI's names", async () => {
+  it("normalizes pool names and resolves saved aliases across active pools only", async () => {
     expect(parseAzureDeploymentNames(" assistant-a , assistant-b, assistant-a, ")).toEqual(["assistant-a", "assistant-b"]);
-    const models = await buildModelsList(["llm"], { skipDynamicFetch: true });
-    expect(models.map(({ id }) => id)).toEqual(expect.arrayContaining(["azure/assistant-a", "azure/assistant-b"]));
+    const pools = await db.getProviderConnections();
+    db.getProviderConnections.mockResolvedValue([
+      ...pools, { ...connection("paused", "fixed-c", ["assistant-c"]), isActive: false },
+    ]);
+    expect(await buildModelsList(["llm"])).toEqual([]);
+    db.getModelAliases.mockResolvedValueOnce({
+      first: "azure/assistant-a", second: "azure/assistant-b", paused: "azure/assistant-c",
+    });
+    const ids = (await buildModelsList(["llm"])).map(({ id }) => id);
+    expect(ids).toEqual(expect.arrayContaining(["azure/assistant-a", "azure/assistant-b", "first", "second"]));
+    expect(ids).not.toContain("paused");
   });
 });

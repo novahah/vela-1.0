@@ -2,6 +2,7 @@
 // formats whose upstream providers cannot fetch remote URLs themselves
 // (they require inline base64). Runs on the source-format body.
 import { FORMATS } from "../formats.js";
+import { OPENAI_BLOCK, RESPONSES_ITEM } from "../schema/index.js";
 import { fetchImageAsBase64, parseDataUri } from "./image.js";
 
 // Targets that require inline base64 images (cannot accept remote URLs).
@@ -18,11 +19,12 @@ function isRemoteUrl(url) {
 // Collect {get,set} accessors for every remote image URL in a source body.
 function collectImageRefs(body, sourceFormat) {
   const refs = [];
-  const pushOpenAI = (messages) => {
-    for (const msg of messages || []) {
-      if (!Array.isArray(msg.content)) continue;
+  const pushOpenAI = (messages, imageType = OPENAI_BLOCK.IMAGE_URL) => {
+    if (!Array.isArray(messages)) return;
+    for (const msg of messages) {
+      if (!Array.isArray(msg?.content)) continue;
       for (const block of msg.content) {
-        if (block?.type === "image_url") {
+        if (block?.type === imageType) {
           const url = typeof block.image_url === "string" ? block.image_url : block.image_url?.url;
           if (isRemoteUrl(url)) refs.push({ get: () => url, set: (v) => {
             if (typeof block.image_url === "string") block.image_url = v; else block.image_url.url = v;
@@ -47,6 +49,9 @@ function collectImageRefs(body, sourceFormat) {
     case FORMATS.CURSOR:
     case FORMATS.COMMANDCODE:
       pushOpenAI(body.messages);
+      break;
+    case FORMATS.OPENAI_RESPONSES:
+      pushOpenAI(body.input, RESPONSES_ITEM.INPUT_IMAGE);
       break;
     case FORMATS.CLAUDE:
       for (const msg of body.messages || []) {

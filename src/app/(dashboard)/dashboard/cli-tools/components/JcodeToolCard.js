@@ -1,6 +1,7 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
+import { useState } from "react";
+import { useApiKey, useModelAliases, useToolField, useToolStatus } from "./useToolCard";
 import { Card, Button, ModelSelectModal, ManualConfigModal } from "@/shared/components";
 import Image from "next/image";
 import BaseUrlSelect from "./BaseUrlSelect";
@@ -23,20 +24,20 @@ export default function JcodeToolCard({
   tailscaleEnabled,
   tailscaleUrl,
 }) {
-  const [jcodeStatus, setJcodeStatus] = useState(initialStatus || null);
-  const [checkingJcode, setCheckingJcode] = useState(false);
+  const [jcodeStatus, checkingJcode, checkJcodeStatus] = useToolStatus(isExpanded, initialStatus, "/api/cli-tools/jcode-settings");
   const [applying, setApplying] = useState(false);
   const [restoring, setRestoring] = useState(false);
   const [message, setMessage] = useState(null);
-  const [selectedApiKey, setSelectedApiKey] = useState("");
-  const [selectedModel, setSelectedModel] = useState("");
+  const provider = jcodeStatus?.config?.providers?.vela;
+  const configuredKey = provider && jcodeStatus.envApiKey;
+  const [selectedApiKey, setSelectedApiKey] = useApiKey(apiKeys, apiKeys?.find((key) => key.key === configuredKey)?.key);
+  const [selectedModel, setSelectedModel] = useToolField(provider?.default_model || "");
   const [modalOpen, setModalOpen] = useState(false);
-  const [modelAliases, setModelAliases] = useState({});
+  const modelAliases = useModelAliases(isExpanded);
   const [showManualConfigModal, setShowManualConfigModal] = useState(false);
   const [customBaseUrl, setCustomBaseUrl] = useState("");
-  const hasInitializedModel = useRef(false);
 
-  const currentBaseUrl = jcodeStatus?.config?.providers?.["vela"]?.base_url || "";
+  const currentBaseUrl = provider?.base_url || "";
 
   const getConfigStatus = () => {
     if (!jcodeStatus?.installed) return null;
@@ -47,63 +48,6 @@ export default function JcodeToolCard({
   };
 
   const configStatus = getConfigStatus();
-
-  useEffect(() => {
-    if (apiKeys?.length > 0 && !selectedApiKey) {
-      setSelectedApiKey(apiKeys[0].key);
-    }
-  }, [apiKeys, selectedApiKey]);
-
-  useEffect(() => {
-    if (initialStatus) setJcodeStatus(initialStatus);
-  }, [initialStatus]);
-
-  useEffect(() => {
-    if (isExpanded) {
-      if (!jcodeStatus) checkJcodeStatus();
-      fetchModelAliases();
-    }
-  }, [isExpanded]);
-
-  const fetchModelAliases = async () => {
-    try {
-      const res = await fetch("/api/models/alias");
-      const data = await res.json();
-      if (res.ok) setModelAliases(data.aliases || {});
-    } catch (error) {
-      console.log("Error fetching model aliases:", error);
-    }
-  };
-
-  useEffect(() => {
-    if (jcodeStatus?.installed && !hasInitializedModel.current) {
-      hasInitializedModel.current = true;
-      const provider = jcodeStatus.config?.providers?.["vela"];
-      if (provider) {
-        if (provider.default_model) {
-          setSelectedModel(provider.default_model);
-        }
-        // Try to match API key from env file
-        const envApiKey = jcodeStatus.envApiKey;
-        if (envApiKey && apiKeys?.some(k => k.key === envApiKey)) {
-          setSelectedApiKey(envApiKey);
-        }
-      }
-    }
-  }, [jcodeStatus, apiKeys]);
-
-  const checkJcodeStatus = async () => {
-    setCheckingJcode(true);
-    try {
-      const res = await fetch("/api/cli-tools/jcode-settings");
-      const data = await res.json();
-      setJcodeStatus(data);
-    } catch (error) {
-      setJcodeStatus({ installed: false, error: error.message });
-    } finally {
-      setCheckingJcode(false);
-    }
-  };
 
   const normalizeLocalhost = (url) => url.replace("://localhost", "://127.0.0.1");
 

@@ -1,9 +1,10 @@
 // src/app/(dashboard)/dashboard/quota/GeminiWebGoQuotaSection.js — Gemini Web (Go) quota cards inside Theo dõi hạn mức.
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import Link from "next/link";
 import { Card, Badge, Button } from "@/shared/components";
+import useProviderResource from "../providers/useProviderResource";
 import QuotaProgressBar from "../usage/components/ProviderLimits/QuotaProgressBar";
 
 const WINDOW_LABELS = {
@@ -13,14 +14,10 @@ const WINDOW_LABELS = {
 
 export default function GeminiWebGoQuotaSection() {
   const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
   const [deletingId, setDeletingId] = useState(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState(null);
 
-  const loadQuota = useCallback(async (isRefresh = false) => {
-    if (isRefresh) setRefreshing(true);
-    else setLoading(true);
+  const readQuota = useCallback(async () => {
     try {
       const res = await fetch("/api/providers/gemini-web2api", {
         method: "POST",
@@ -28,19 +25,13 @@ export default function GeminiWebGoQuotaSection() {
         body: JSON.stringify({ action: "quota" }),
         cache: "no-store",
       });
-      const json = await res.json();
-      setData(json);
+      return await res.json();
     } catch {
-      setData({ healthy: false, error: "Không tải được hạn mức Gemini Web (Go)" });
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
+      return { healthy: false, error: "Không tải được hạn mức Gemini Web (Go)" };
     }
   }, []);
 
-  useEffect(() => {
-    loadQuota(false);
-  }, [loadQuota]);
+  const { loading, refreshing, refresh } = useProviderResource(readQuota, setData);
 
   const deleteAccount = useCallback(async (id) => {
     setDeletingId(id);
@@ -53,12 +44,12 @@ export default function GeminiWebGoQuotaSection() {
       });
       if (res.ok) {
         setConfirmDeleteId(null);
-        await loadQuota(true);
+        await refresh();
       }
     } finally {
       setDeletingId(null);
     }
-  }, [loadQuota]);
+  }, [refresh]);
 
   const accounts = Array.isArray(data?.quota?.accounts) ? data.quota.accounts : [];
   const okCount = accounts.filter((a) => !a.error).length;
@@ -86,7 +77,7 @@ export default function GeminiWebGoQuotaSection() {
             variant="secondary"
             icon="refresh"
             disabled={loading || refreshing}
-            onClick={() => loadQuota(true)}
+            onClick={refresh}
           >
             {refreshing ? "Đang tải..." : "Làm mới"}
           </Button>

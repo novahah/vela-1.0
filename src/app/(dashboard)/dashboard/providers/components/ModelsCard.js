@@ -2,7 +2,8 @@
 
 import { applyQoderModelNames } from "@/shared/utils/providerCustomModels";
 
-import { useState, useCallback, useEffect } from "react";
+import { useState, useCallback } from "react";
+import useProviderResource from "../useProviderResource";
 import PropTypes from "prop-types";
 import { Card, Button, Modal } from "@/shared/components";
 import { velaCatalogModels } from "@/shared/constants/velaCatalog";
@@ -123,7 +124,7 @@ export default function ModelsCard({ providerId, kindFilter, providerAliasOverri
   const providerAlias = providerAliasOverride || getProviderAlias(providerId);
   const effectiveType = kindFilter || "llm";
 
-  const fetchData = useCallback(async () => {
+  const readModels = useCallback(async () => {
     try {
       const [aliasRes, customRes] = await Promise.all([
         fetch("/api/models/alias"),
@@ -131,12 +132,18 @@ export default function ModelsCard({ providerId, kindFilter, providerAliasOverri
       ]);
       const aliasData = await aliasRes.json();
       const customData = await customRes.json();
-      if (aliasRes.ok) setModelAliases(aliasData.aliases || {});
-      if (customRes.ok) setCustomModels(customData.models || []);
+      return {
+        aliases: aliasRes.ok ? aliasData.aliases || {} : null,
+        models: customRes.ok ? customData.models || [] : null,
+      };
     } catch (e) { console.log("ModelsCard fetch error:", e); }
   }, []);
 
-  useEffect(() => { fetchData(); }, [fetchData]);
+  const applyModels = useCallback(({ aliases, models }) => {
+    if (aliases) setModelAliases(aliases);
+    if (models) setCustomModels(models);
+  }, []);
+  const { load: fetchData } = useProviderResource(readModels, applyModels);
 
   const handleSetAlias = async (modelId, alias) => {
     const fullModel = `${providerAlias}/${modelId}`;

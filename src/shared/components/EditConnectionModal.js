@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import PropTypes from "prop-types";
 import Modal from "@/shared/components/Modal";
 import Input from "@/shared/components/Input";
@@ -11,81 +11,49 @@ import Select from "@/shared/components/Select";
 import AzureDeploymentPoolFields from "@/shared/components/AzureDeploymentPoolFields";
 import { getAzureDeploymentPool, parseAzureDeploymentNames } from "open-sse/providers/azureDeployment.js";
 
-export default function EditConnectionModal({ isOpen, connection, proxyPools, onSave, onClose, onReconnect }) {
-  const [formData, setFormData] = useState({
-    name: "",
-    priority: 1,
+export default function EditConnectionModal({ isOpen, connection, ...props }) {
+  if (!isOpen || !connection) return null;
+  return <ConnectionForm key={connection.id} connection={connection} {...props} />;
+}
+
+function ConnectionForm({ connection, proxyPools, onSave, onClose, onReconnect }) {
+  const providerCfg = AI_PROVIDERS?.[connection.provider];
+  const specificData = connection.providerSpecificData || {};
+  const [formData, setFormData] = useState(() => ({
+    name: connection.name || "",
+    priority: connection.priority || 1,
     apiKey: "",
-  });
-  const [azureData, setAzureData] = useState({
-    azureEndpoint: "",
-    apiVersion: "2024-10-01-preview",
-    deployment: "",
-    deploymentMode: "fixed",
-    deploymentNames: "",
-    organization: "",
-  });
+  }));
+  const [azureData, setAzureData] = useState(() => ({
+    azureEndpoint: specificData.azureEndpoint || "",
+    apiVersion: specificData.apiVersion || "2024-10-01-preview",
+    deployment: specificData.deployment || "",
+    deploymentMode: specificData.deploymentMode === "pool" ? "pool" : "fixed",
+    deploymentNames: connection.provider === "azure" ? getAzureDeploymentPool(specificData).join(", ") : "",
+    organization: specificData.organization || "",
+  }));
   const azurePool = parseAzureDeploymentNames(azureData.deploymentNames);
-  const [cloudflareData, setCloudflareData] = useState({ accountId: "" });
-  const [awsData, setAwsData] = useState({ profile: "", region: "", accessKeyId: "", sessionToken: "" });
+  const [cloudflareData, setCloudflareData] = useState(() => ({ accountId: specificData.accountId || "" }));
+  const [awsData, setAwsData] = useState(() => ({
+    profile: specificData.profile || "",
+    region: specificData.region || "",
+    accessKeyId: specificData.accessKeyId || "",
+    sessionToken: "",
+  }));
   const [clearAwsSessionToken, setClearAwsSessionToken] = useState(false);
-  const [region, setRegion] = useState("");
+  const [region, setRegion] = useState(() => specificData.region || providerCfg?.defaultRegion || providerCfg?.regions?.[0]?.id || "");
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState(null);
   const [validating, setValidating] = useState(false);
   const [validationResult, setValidationResult] = useState(null);
   const [saving, setSaving] = useState(false);
 
-  useEffect(() => {
-    if (connection) {
-      setFormData({
-        name: connection.name || "",
-        priority: connection.priority || 1,
-        apiKey: "",
-      });
-      // Load Azure-specific data if present
-      if (connection.provider === "azure" && connection.providerSpecificData) {
-        setAzureData({
-          azureEndpoint: connection.providerSpecificData.azureEndpoint || "",
-          apiVersion: connection.providerSpecificData.apiVersion || "2024-10-01-preview",
-          deployment: connection.providerSpecificData.deployment || "",
-          deploymentMode: connection.providerSpecificData.deploymentMode === "pool" ? "pool" : "fixed",
-          deploymentNames: getAzureDeploymentPool(connection.providerSpecificData).join(", "),
-          organization: connection.providerSpecificData.organization || "",
-        });
-      }
-      if (connection.provider === "cloudflare-ai" && connection.providerSpecificData) {
-        setCloudflareData({ accountId: connection.providerSpecificData.accountId || "" });
-      }
-      if (AI_PROVIDERS?.[connection.provider]?.credentialForm === "aws") {
-        const psd = connection.providerSpecificData || {};
-        setAwsData({
-          profile: psd.profile || "",
-          region: psd.region || "",
-          accessKeyId: psd.accessKeyId || "",
-          sessionToken: "",
-        });
-        setClearAwsSessionToken(false);
-      }
-      // Load region for providers that support it (e.g. xiaomi-tokenplan)
-      const providerCfg = AI_PROVIDERS?.[connection.provider];
-      if (providerCfg?.regions) {
-        const savedRegion = connection.providerSpecificData?.region || providerCfg.defaultRegion || providerCfg.regions[0]?.id || "";
-        setRegion(savedRegion);
-      }
-      setTestResult(null);
-      setValidationResult(null);
-    }
-  }, [connection, isOpen]);
-
-  const isOAuth = connection?.authType === "oauth";
-  const isAzure = connection?.provider === "azure";
-  const isCloudflareAi = connection?.provider === "cloudflare-ai";
-  const usesAwsCredentialForm = AI_PROVIDERS?.[connection?.provider]?.credentialForm === "aws";
-  const isCompatible = connection
-    ? (isOpenAICompatibleProvider(connection.provider) || isAnthropicCompatibleProvider(connection.provider))
-    : false;
-  const providerRegions = connection ? (AI_PROVIDERS?.[connection.provider]?.regions || null) : null;
+  const isOAuth = connection.authType === "oauth";
+  const isAzure = connection.provider === "azure";
+  const isCloudflareAi = connection.provider === "cloudflare-ai";
+  const usesAwsCredentialForm = providerCfg?.credentialForm === "aws";
+  const isCompatible = isOpenAICompatibleProvider(connection.provider) || isAnthropicCompatibleProvider(connection.provider);
+  const providerRegions = providerCfg?.regions || null;
 
   // Build providerSpecificData for region-aware providers
   const buildRegionSpecificData = () => {
@@ -216,10 +184,8 @@ export default function EditConnectionModal({ isOpen, connection, proxyPools, on
     }
   };
 
-  if (!connection) return null;
-
   return (
-    <Modal isOpen={isOpen} title="Edit Connection" onClose={onClose}>
+    <Modal isOpen title="Edit Connection" onClose={onClose}>
       <div className="flex flex-col gap-4">
         <Input
           label="Name"

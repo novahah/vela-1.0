@@ -1,4 +1,5 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeAll, afterAll, beforeEach, afterEach } from "vitest";
+import os from "node:os";
 import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
@@ -9,58 +10,75 @@ const REPO_ROOT = fileURLToPath(new URL("../..", import.meta.url));
 // ============================================================
 // AUDIT-002 (#1962): API key masking in usage stats
 // ============================================================
+// Use synthetic labels only. The real repository produces both the rolling
+// history and the daily summary; no key creation or configuration is needed.
+vi.mock("@/lib/db/repos/apiKeysRepo.js", () => ({ getApiKeys: () => labels }));
+const labels = [
+  { id: "public-a", name: "Team", key: "fixture-first-0001" },
+  { id: "public-b", name: "Team", key: "fixture-second-0002" },
+];
+
 describe("AUDIT-002: API key masking", () => {
-  it("source should contain maskApiKey function", () => {
-    const source = fs.readFileSync(
-      path.resolve(REPO_ROOT, "src/lib/db/repos/usageRepo.js"),
-      "utf-8"
-    );
-    expect(source).toContain("function maskApiKey");
+  let dir, usage;
+  beforeAll(async () => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "vela-usage-"));
+    vi.stubEnv("DATA_DIR", dir);
+    vi.stubGlobal("_dbAdapter", undefined);
+    vi.stubGlobal("_recentRing", undefined);
+    vi.resetModules();
+    usage = await import("@/lib/db/repos/usageRepo.js");
+    const inputs = [labels[0].key, labels[1].key, "short", null];
+    for (const [i, apiKey] of inputs.entries()) {
+      await usage.saveRequestUsage({
+        apiKey, provider: "fixture", model: "embed", endpoint: "/v1/embeddings",
+        tokens: { prompt_tokens: i + 1, completion_tokens: 0 }, status: "success",
+      });
+    }
   });
 
-  it("getUsageHistory should use apiKeyMasked instead of apiKey", () => {
-    const source = fs.readFileSync(
-      path.resolve(REPO_ROOT, "src/lib/db/repos/usageRepo.js"),
-      "utf-8"
-    );
-    // The REST response should use apiKeyMasked
-    expect(source).toContain("apiKeyMasked: maskApiKey(r.apiKey)");
-    // The return mapping in getUsageHistory should not have raw apiKey
-    // (The internal ring buffer still uses apiKey: r.apiKey for internal state - that's fine)
-    const historyReturn = source.match(/return rows\.map\(\(r\)\s*=>\s*\(\{[\s\S]*?\}\)\);/);
-    expect(historyReturn).not.toBeNull();
-    expect(historyReturn[0]).toContain("apiKeyMasked");
-    expect(historyReturn[0]).not.toContain("apiKey: r.apiKey");
+  afterAll(() => {
+    globalThis._dbAdapter?.instance?.close();
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+    fs.rmSync(dir, { recursive: true, force: true });
   });
 
-  it("getUsageStats should use apiKeyMasked in byApiKey entries", () => {
-    const source = fs.readFileSync(
-      path.resolve(REPO_ROOT, "src/lib/db/repos/usageRepo.js"),
-      "utf-8"
-    );
-    // Both code paths (daily summary + 24h live) should use apiKeyMasked
-    const maskedCount = (source.match(/apiKeyMasked/g) || []).length;
-    expect(maskedCount).toBeGreaterThanOrEqual(4); // function def + 3 usage sites
-
-    // The byApiKey stats entries should use apiKeyMasked, not raw apiKey
-    // Check the daily summary path
-    const dailyPath = source.match(/stats\.byApiKey\[akKey\] = \{[^}]*apiKeyMasked[^}]*\}/);
-    expect(dailyPath).not.toBeNull();
-    // Check the 24h live path
-    const livePath = source.match(/stats\.byApiKey\[akKey\] = \{[^}]*apiKeyMasked[^}]*\}/g);
-    expect(livePath).not.toBeNull();
-    expect(livePath.length).toBeGreaterThanOrEqual(1);
+  it("masks long and short labels and preserves the no-key case", async () => {
+    const history = await usage.getUsageHistory();
+    expect(history.map((row) => row.apiKeyMasked)).toEqual(["fixture-***0001", "fixture-***0002", "s***", null]);
   });
 
-  it("byApiKey object keys should use masked key, not raw key", () => {
-    const source = fs.readFileSync(
-      path.resolve(REPO_ROOT, "src/lib/db/repos/usageRepo.js"),
-      "utf-8"
-    );
-    // The 24h path should use apiKeyMasked in the akKey template
-    expect(source).toContain("${apiKeyMasked}|${r.model}|${r.provider");
-    // Should NOT use raw r.apiKey in the key
-    expect(source).not.toContain("${r.apiKey}|${r.model}|${r.provider");
+  it("returns usage history without raw key fields or values", async () => {
+    const history = await usage.getUsageHistory();
+    expect(history).toHaveLength(4);
+    for (const row of history) expect(row).not.toHaveProperty("apiKey");
+    for (const raw of [...labels.map((item) => item.key), "short"]) expect(JSON.stringify(history)).not.toContain(raw);
+  });
+
+  it.each(["24h", "7d"])("masks display records and separates same-name keys in %s stats", async (period) => {
+    const stats = await usage.getUsageStats(period);
+    // Unfiltered reports retain legacy bucket identifiers. These checks cover
+    // their display values, not a claim that the legacy identifiers are masked.
+    const entries = Object.values(stats.byApiKey).sort((a, b) => a.promptTokens - b.promptTokens);
+    expect(entries).toMatchObject([
+      { apiKeyMasked: "fixture-***0001", apiKeyKey: "fixture-***0001", keyName: "Team", promptTokens: 1 },
+      { apiKeyMasked: "fixture-***0002", apiKeyKey: "fixture-***0002", keyName: "Team", promptTokens: 2 },
+      { apiKeyMasked: "s***", apiKeyKey: "s***", keyName: "s***", promptTokens: 3 },
+      { apiKeyMasked: null, apiKeyKey: "local-no-key", keyName: "Local (No API Key)", promptTokens: 4 },
+    ]);
+    for (const entry of entries) expect(entry).not.toHaveProperty("apiKey");
+    for (const raw of [...labels.map((item) => item.key), "short"]) expect(JSON.stringify(entries)).not.toContain(raw);
+  });
+
+  it.each(["24h", "7d"])("uses only public IDs in filtered %s bucket names", async (period) => {
+    const stats = await usage.getUsageStats(period, labels[0].id);
+    expect(Object.keys(stats.byApiKey)).toEqual(["public-a|embed|fixture"]);
+    expect(stats.byApiKey["public-a|embed|fixture"]).toMatchObject({
+      apiKeyMasked: "fixture-***0001", apiKeyKey: "fixture-***0001", keyName: "Team",
+      rawModel: "embed", provider: "fixture", requests: 1, promptTokens: 1,
+    });
+    expect(stats.totalRequests).toBe(1);
+    for (const { key } of labels) expect(JSON.stringify(stats)).not.toContain(key);
   });
 });
 
@@ -69,14 +87,12 @@ describe("AUDIT-002: API key masking", () => {
 // ============================================================
 describe("AUDIT-003: Proxy URL validation", () => {
   beforeEach(() => {
-    delete process.env.HTTP_PROXY;
-    delete process.env.HTTPS_PROXY;
-    delete process.env.ALL_PROXY;
-    delete process.env.NINE_ROUTER_PROXY_MANAGED;
-    delete process.env.NINE_ROUTER_PROXY_URL;
-    delete process.env.NINE_ROUTER_NO_PROXY;
-    delete process.env.NO_PROXY;
+    for (const name of ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
+      "NINE_ROUTER_PROXY_MANAGED", "NINE_ROUTER_PROXY_URL", "NINE_ROUTER_NO_PROXY"]) {
+      vi.stubEnv(name, undefined);
+    }
   });
+  afterEach(() => vi.unstubAllEnvs());
 
   it("source should contain validateProxyUrl function", () => {
     const source = fs.readFileSync(

@@ -10,33 +10,32 @@ export default function RequestLogger() {
   const [autoRefresh, setAutoRefresh] = useState(true);
 
   useEffect(() => {
-    fetchLogs();
-  }, []);
-
-  useEffect(() => {
-    let interval;
-    if (autoRefresh) {
-      interval = setInterval(() => {
-        fetchLogs(false);
-      }, 3000);
-    }
-    return () => clearInterval(interval);
-  }, [autoRefresh]);
-
-  const fetchLogs = async (showLoading = true) => {
-    if (showLoading) setLoading(true);
-    try {
-      const res = await fetch("/api/usage/request-logs");
-      if (res.ok) {
-        const data = await res.json();
-        setLogs(data);
+    let cancelled = false;
+    let pending = false;
+    async function fetchLogs() {
+      if (pending) return;
+      pending = true;
+      try {
+        const res = await fetch("/api/usage/request-logs");
+        if (res.ok) {
+          const data = await res.json();
+          if (!cancelled) setLogs(data);
+        }
+      } catch (error) {
+        console.error("Failed to fetch logs:", error);
+      } finally {
+        pending = false;
+        if (!cancelled && loading) setLoading(false);
       }
-    } catch (error) {
-      console.error("Failed to fetch logs:", error);
-    } finally {
-      if (showLoading) setLoading(false);
     }
-  };
+
+    if (loading) fetchLogs();
+    const interval = autoRefresh && !loading ? setInterval(fetchLogs, 3000) : null;
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+    };
+  }, [autoRefresh, loading]);
 
   return (
     <div className="flex flex-col gap-4">

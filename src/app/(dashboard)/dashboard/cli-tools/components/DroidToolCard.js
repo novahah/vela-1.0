@@ -1,6 +1,7 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
+import { useState } from "react";
+import { useApiKey, useModelAliases, useToolField, useToolStatus } from "./useToolCard";
 import { Card, Button, ModelSelectModal, ManualConfigModal } from "@/shared/components";
 import Image from "next/image";
 import BaseUrlSelect from "./BaseUrlSelect";
@@ -24,20 +25,23 @@ export default function DroidToolCard({
   tailscaleEnabled,
   tailscaleUrl,
 }) {
-  const [droidStatus, setDroidStatus] = useState(initialStatus || null);
-  const [checkingDroid, setCheckingDroid] = useState(false);
+  const [droidStatus, checkingDroid, checkDroidStatus] = useToolStatus(isExpanded, initialStatus, "/api/cli-tools/droid-settings");
   const [applying, setApplying] = useState(false);
   const [restoring, setRestoring] = useState(false);
   const [message, setMessage] = useState(null);
-  const [selectedApiKey, setSelectedApiKey] = useState("");
-  const [modelList, setModelList] = useState([]);
+  const [selectedApiKey, setSelectedApiKey] = useApiKey(apiKeys);
+  // Includes legacy single-model entries (custom:Vela-0).
+  const configuredModels = (droidStatus?.settings?.customModels || [])
+    .filter((model) => model.id?.startsWith("custom:Vela"))
+    .sort((a, b) => (a.index || 0) - (b.index || 0))
+    .map((model) => model.model);
+  const [modelList, setModelList] = useToolField(configuredModels);
   const [modelInput, setModelInput] = useState("");
   const [modalOpen, setModalOpen] = useState(false);
-  const [modelAliases, setModelAliases] = useState({});
+  const modelAliases = useModelAliases(isExpanded);
   const [showManualConfigModal, setShowManualConfigModal] = useState(false);
   const [showInstallGuide, setShowInstallGuide] = useState(false);
   const [customBaseUrl, setCustomBaseUrl] = useState("");
-  const hasInitializedModel = useRef(false);
 
   const currentBaseUrl = droidStatus?.settings?.customModels?.find((m) => m.id?.startsWith("custom:Vela"))?.baseUrl || "";
 
@@ -50,66 +54,6 @@ export default function DroidToolCard({
   };
 
   const configStatus = getConfigStatus();
-
-  useEffect(() => {
-    if (apiKeys?.length > 0 && !selectedApiKey) {
-      setSelectedApiKey(apiKeys[0].key);
-    }
-  }, [apiKeys, selectedApiKey]);
-
-  useEffect(() => {
-    if (initialStatus) setDroidStatus(initialStatus);
-  }, [initialStatus]);
-
-  useEffect(() => {
-    if (isExpanded) {
-      if (!droidStatus) checkDroidStatus();
-      fetchModelAliases();
-    }
-  }, [isExpanded]);
-
-  const fetchModelAliases = async () => {
-    try {
-      const res = await fetch("/api/models/alias");
-      const data = await res.json();
-      if (res.ok) setModelAliases(data.aliases || {});
-    } catch (error) {
-      console.log("Error fetching model aliases:", error);
-    }
-  };
-
-  // Pre-fill model list from existing config (supports multi-model)
-  useEffect(() => {
-    if (droidStatus?.installed && !hasInitializedModel.current) {
-      hasInitializedModel.current = true;
-      const existingModels = (droidStatus.settings?.customModels || [])
-        .filter(m => m.id?.startsWith("custom:Vela"))
-        .sort((a, b) => (a.index || 0) - (b.index || 0))
-        .map(m => m.model);
-      if (existingModels.length > 0) {
-        setModelList(existingModels);
-      } else {
-        // Legacy: single model stored as custom:Vela-0
-        const legacy = droidStatus.settings?.customModels?.find(m => m.id === "custom:Vela-0");
-        if (legacy?.model) {
-          setModelList([legacy.model]);
-        }
-      }
-    }
-  }, [droidStatus]);
-
-  const checkDroidStatus = async () => {
-    setCheckingDroid(true);
-    try {
-      const res = await fetch("/api/cli-tools/droid-settings");
-      const data = await res.json();
-      setDroidStatus(data);
-    } catch (error) {
-      setDroidStatus({ installed: false, error: error.message });
-    } finally {
-      setCheckingDroid(false);
-    }
-  };
 
   const getEffectiveBaseUrl = () => {
     const url = customBaseUrl || baseUrl;
@@ -124,7 +68,7 @@ export default function DroidToolCard({
   const addModel = () => {
     const val = modelInput.trim();
     if (!val || modelList.includes(val)) return;
-    setModelList((prev) => [...prev, val]);
+    setModelList((prev) => prev.includes(val) ? prev : [...prev, val]);
     setModelInput("");
   };
 
@@ -132,7 +76,7 @@ export default function DroidToolCard({
 
   const handleModelSelect = (model) => {
     if (!model.value || modelList.includes(model.value)) return;
-    setModelList((prev) => [...prev, model.value]);
+    setModelList((prev) => prev.includes(model.value) ? prev : [...prev, model.value]);
     setModalOpen(false);
   };
 

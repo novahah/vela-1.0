@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import Image from "next/image";
 import { Badge, Button } from "@/shared/components";
 import { selectCatalogAccount } from "@/shared/utils/selectableModels";
 import { velaCatalogModels } from "@/shared/constants/velaCatalog";
@@ -173,57 +174,72 @@ function dedupeModels(models) {
   return Array.from(map.values());
 }
 
+function ensureSessionForModel(model) {
+  if (!model) return null;
+  return {
+    id: createId(),
+    title: "New chat",
+    providerId: model.providerId,
+    providerName: model.providerName,
+    modelId: model.id,
+    modelName: model.name,
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+    messages: [],
+  };
+}
+
+// Only the server snapshot differs; browser storage is read once, not watched across tabs.
+const subscribeToHydration = () => () => {};
+
+function readStoredValue(key) {
+  if (typeof window === "undefined") return "";
+  try {
+    return window.localStorage.getItem(key) || "";
+  } catch {
+    return "";
+  }
+}
+
 export default function BasicChatPageClient() {
   const [providerGroups, setProviderGroups] = useState([]);
   const [loadingData, setLoadingData] = useState(true);
   const [loadError, setLoadError] = useState("");
+  const isHydrated = useSyncExternalStore(subscribeToHydration, () => true, () => false);
   const [sessions, setSessions] = useState(() => {
-    if (typeof window === "undefined") return [];
-    try {
-      const saved = safeParse(globalThis.localStorage.getItem(STORAGE_KEYS.sessions), []);
-      return Array.isArray(saved) ? saved.map((session) => ({
-        ...session,
-        messages: Array.isArray(session.messages) ? session.messages : [],
-      })) : [];
-    } catch { return []; }
+    const saved = safeParse(readStoredValue(STORAGE_KEYS.sessions), []);
+    return Array.isArray(saved) ? saved.filter((session) => session?.id).map((session) => ({
+      ...session,
+      messages: Array.isArray(session.messages) ? session.messages : [],
+    })) : [];
   });
-  const [activeSessionId, setActiveSessionId] = useState(() => {
-    if (typeof window === "undefined") return "";
-    return globalThis.localStorage.getItem(STORAGE_KEYS.activeSessionId) || "";
-  });
-  const [activeProviderId, setActiveProviderId] = useState(() => {
-    if (typeof window === "undefined") return "";
-    return globalThis.localStorage.getItem(STORAGE_KEYS.activeProviderId) || "";
-  });
-  const [activeModelId, setActiveModelId] = useState("");
-  const [draft, setDraft] = useState(() => {
-    if (typeof window === "undefined") return "";
-    return globalThis.localStorage.getItem(STORAGE_KEYS.draft) || "";
-  });
+  const [selectedSessionId, setSelectedSessionId] = useState(() => readStoredValue(STORAGE_KEYS.activeSessionId));
+  const [activeProviderId, setActiveProviderId] = useState(() => readStoredValue(STORAGE_KEYS.activeProviderId));
+  const [draft, setDraft] = useState(() => readStoredValue(STORAGE_KEYS.draft));
   const [attachments, setAttachments] = useState([]);
   const [isSending, setIsSending] = useState(false);
   const [streamingMessageId, setStreamingMessageId] = useState("");
   const [streamingText, setStreamingText] = useState("");
-  const [isHydrated, setIsHydrated] = useState(false);
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const fileInputRef = useRef(null);
   const abortRef = useRef(null);
-  const initializedRef = useRef(false);
   const modelMenuRef = useRef(null);
   const historyMenuRef = useRef(null);
 
-  useEffect(() => {
-    setIsHydrated(true);
-  }, []);
+  // History can change while the catalog loads. Only create the initial chat if still needed.
+  const initializeEmptyChat = useEffectEvent((groups) => {
+    if (sessions.length) return;
+    const provider = groups.find((group) => group.providerId === activeProviderId) || groups[0];
+    const session = ensureSessionForModel(provider.models[0]);
+    setSessions([session]);
+    setSelectedSessionId(session.id);
+  });
 
   useEffect(() => {
     let cancelled = false;
 
     async function loadData() {
-      setLoadingData(true);
-      setLoadError("");
-
       try {
         const providersRes = await fetch("/api/providers?include=models", { cache: "no-store" });
         const providersData = await providersRes.json().catch(() => ({}));
@@ -314,6 +330,8 @@ export default function BasicChatPageClient() {
           setProviderGroups(normalized);
           if (normalized.length === 0) {
             setLoadError("Providers connected but no models available.");
+          } else {
+            initializeEmptyChat(normalized);
           }
         }
       } catch (error) {
@@ -364,16 +382,12 @@ export default function BasicChatPageClient() {
     return providerGroups.find((group) => group.providerId === activeProviderId) || providerGroups[0] || null;
   }, [providerGroups, activeProviderId]);
 
-  const activeModel = useMemo(() => {
-    if (activeModelId && modelIndex.has(activeModelId)) return modelIndex.get(activeModelId);
-    if (activeSessionId) {
-      const session = sessions.find((item) => item.id === activeSessionId);
-      if (session?.modelId && modelIndex.has(session.modelId)) return modelIndex.get(session.modelId);
-    }
-    return activeProviderGroup?.models?.[0] || null;
-  }, [activeModelId, modelIndex, activeProviderGroup, sessions, activeSessionId]);
-
-  const currentSession = useMemo(() => sessions.find((session) => session.id === activeSessionId) || null, [sessions, activeSessionId]);
+  const currentSession = isHydrated
+    ? sessions.find((session) => session.id === selectedSessionId) || sessions[0]
+    : null;
+  const activeSessionId = currentSession?.id || "";
+  const activeModel = modelIndex.get(currentSession?.modelId) || activeProviderGroup?.models[0] || null;
+  const selectedProviderId = activeModel?.providerId || activeProviderId;
   const currentMessages = currentSession?.messages || [];
   const sessionItems = useMemo(() => [...sessions].sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()), [sessions]);
   const canSend = !isSending && !!activeModel && (draft.trim().length > 0 || attachments.length > 0);
@@ -383,70 +397,15 @@ export default function BasicChatPageClient() {
     try {
       globalThis.localStorage.setItem(STORAGE_KEYS.sessions, JSON.stringify(sessions));
       globalThis.localStorage.setItem(STORAGE_KEYS.activeSessionId, activeSessionId);
-      globalThis.localStorage.setItem(STORAGE_KEYS.activeProviderId, activeProviderId);
+      globalThis.localStorage.setItem(STORAGE_KEYS.activeProviderId, selectedProviderId);
       globalThis.localStorage.setItem(STORAGE_KEYS.draft, draft);
     } catch {
       // Ignore storage errors.
     }
-  }, [isHydrated, sessions, activeSessionId, activeProviderId, draft]);
-
-  useEffect(() => {
-    if (!isHydrated || loadingData || initializedRef.current) return;
-    if (providerGroups.length === 0) return;
-
-    const savedProvider = providerGroups.find((group) => group.providerId === activeProviderId) || providerGroups[0];
-    const savedModel = activeModelId && modelIndex.has(activeModelId)
-      ? modelIndex.get(activeModelId)
-      : savedProvider.models[0];
-
-    if (sessions.length > 0) {
-      const session = sessions.find((item) => item.id === activeSessionId) || sessions[0];
-      const sessionModel = session?.modelId && modelIndex.has(session.modelId)
-        ? modelIndex.get(session.modelId)
-        : savedModel;
-      initializedRef.current = true;
-      setActiveSessionId(session.id);
-      setActiveProviderId(sessionModel?.providerId || savedProvider.providerId);
-      setActiveModelId(sessionModel?.id || savedModel.id);
-      return;
-    }
-
-    const session = {
-      id: createId(),
-      title: "New chat",
-      providerId: savedProvider.providerId,
-      providerName: savedProvider.providerName,
-      modelId: savedModel.id,
-      modelName: savedModel.name,
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-      messages: [],
-    };
-
-    initializedRef.current = true;
-    setSessions([session]);
-    setActiveSessionId(session.id);
-    setActiveProviderId(savedProvider.providerId);
-    setActiveModelId(savedModel.id);
-  }, [isHydrated, loadingData, providerGroups, modelIndex, sessions, activeSessionId, activeProviderId, activeModelId]);
+  }, [isHydrated, sessions, activeSessionId, selectedProviderId, draft]);
 
   const updateSession = (sessionId, updater) => {
     setSessions((prev) => prev.map((session) => (session.id === sessionId ? updater(cloneSession(session)) : session)));
-  };
-
-  const ensureSessionForModel = (model) => {
-    if (!model) return null;
-    return {
-      id: createId(),
-      title: "New chat",
-      providerId: model.providerId,
-      providerName: model.providerName,
-      modelId: model.id,
-      modelName: model.name,
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-      messages: [],
-    };
   };
 
   const handleNewChat = () => {
@@ -454,9 +413,8 @@ export default function BasicChatPageClient() {
     const session = ensureSessionForModel(activeModel);
     if (!session) return;
     setSessions((prev) => [session, ...prev]);
-    setActiveSessionId(session.id);
+    setSelectedSessionId(session.id);
     setActiveProviderId(session.providerId);
-    setActiveModelId(session.modelId);
     setDraft("");
     setAttachments([]);
     setStreamingMessageId("");
@@ -466,9 +424,8 @@ export default function BasicChatPageClient() {
   const handleSelectSession = (sessionId) => {
     const session = sessions.find((item) => item.id === sessionId);
     if (!session) return;
-    setActiveSessionId(sessionId);
+    setSelectedSessionId(sessionId);
     setActiveProviderId(session.providerId || activeProviderId);
-    setActiveModelId(session.modelId || activeModelId);
     setHistoryOpen(false);
   };
 
@@ -478,13 +435,11 @@ export default function BasicChatPageClient() {
     const fallback = nextSessions[0] || null;
     setSessions(nextSessions);
     if (fallback) {
-      setActiveSessionId(fallback.id);
+      setSelectedSessionId(fallback.id);
       setActiveProviderId(fallback.providerId);
-      setActiveModelId(fallback.modelId);
     } else {
-      setActiveSessionId("");
+      setSelectedSessionId("");
       setActiveProviderId("");
-      setActiveModelId("");
     }
   };
 
@@ -498,7 +453,7 @@ export default function BasicChatPageClient() {
       const session = ensureSessionForModel(nextModel);
       if (!session) return;
       setSessions((prev) => [session, ...prev]);
-      setActiveSessionId(session.id);
+      setSelectedSessionId(session.id);
     } else if (current) {
       setSessions((prev) => prev.map((item) => (item.id === current.id ? {
         ...item,
@@ -507,11 +462,10 @@ export default function BasicChatPageClient() {
         modelId: nextModel.id,
         modelName: nextModel.name,
       } : item)));
-      setActiveSessionId(current.id);
+      setSelectedSessionId(current.id);
     }
 
     setActiveProviderId(group.providerId);
-    setActiveModelId(nextModel.id);
     setModelMenuOpen(false);
   };
 
@@ -524,7 +478,7 @@ export default function BasicChatPageClient() {
       const session = ensureSessionForModel(model);
       if (!session) return;
       setSessions((prev) => [session, ...prev]);
-      setActiveSessionId(session.id);
+      setSelectedSessionId(session.id);
     } else if (current) {
       setSessions((prev) => prev.map((item) => (item.id === current.id ? {
         ...item,
@@ -533,16 +487,15 @@ export default function BasicChatPageClient() {
         modelId: model.id,
         modelName: model.name,
       } : item)));
-      setActiveSessionId(current.id);
+      setSelectedSessionId(current.id);
     } else {
       const session = ensureSessionForModel(model);
       if (!session) return;
       setSessions((prev) => [session, ...prev]);
-      setActiveSessionId(session.id);
+      setSelectedSessionId(session.id);
     }
 
     setActiveProviderId(model.providerId);
-    setActiveModelId(model.id);
     setModelMenuOpen(false);
   };
 
@@ -599,7 +552,7 @@ export default function BasicChatPageClient() {
       if (!session) return;
       sessionId = session.id;
       setSessions((prev) => [session, ...prev]);
-      setActiveSessionId(sessionId);
+      setSelectedSessionId(sessionId);
     }
 
     const userMessage = {
@@ -790,7 +743,7 @@ export default function BasicChatPageClient() {
                       </div>
                       <div className="grid gap-2 sm:grid-cols-2">
                         {group.models.map((model) => {
-                          const isActive = model.id === activeModelId;
+                          const isActive = model.id === activeModel?.id;
                           return (
                             <button
                               key={model.id}
@@ -899,7 +852,7 @@ export default function BasicChatPageClient() {
                 const isUser = message.role === "user";
                 const isAssistant = message.role === "assistant";
                 const isStreaming = isAssistant && message.id === streamingMessageId && message.status === "streaming";
-                const content = textValue(message.content) || (isAssistant ? streamingText : "");
+                const content = textValue(message.content) || (isStreaming ? streamingText : "");
 
                 return (
                   <div key={message.id} className={`flex w-full ${isUser ? "justify-end" : "justify-start"} mb-6`}>
@@ -912,7 +865,7 @@ export default function BasicChatPageClient() {
                         <div className="mb-3 grid grid-cols-2 gap-2 sm:grid-cols-3 mt-2">
                           {message.attachments.map((attachment) => (
                             <a key={attachment.id} href={attachment.dataUrl} target="_blank" rel="noreferrer" className="overflow-hidden rounded-[18px] border border-border bg-surface-2">
-                              <img src={attachment.dataUrl} alt={attachment.name} className="h-28 w-full object-cover" loading="lazy" decoding="async" />
+                              <Image src={attachment.dataUrl} alt={attachment.name} width={112} height={112} unoptimized className="h-28 w-full object-cover" loading="lazy" decoding="async" />
                             </a>
                           ))}
                         </div>
@@ -946,7 +899,7 @@ export default function BasicChatPageClient() {
             <div className="mx-auto w-full max-w-3xl px-4 pb-2">
               <div className="rounded-[26px] bg-surface-2 px-3 pt-3 pb-2 shadow-[var(--lg-shadow)] ring-1 ring-border">
                 <textarea
-                  value={draft}
+                  value={isHydrated ? draft : ""}
                   onChange={(event) => setDraft(event.target.value)}
                   onKeyDown={handleKeyDown}
                   placeholder="Message AI"

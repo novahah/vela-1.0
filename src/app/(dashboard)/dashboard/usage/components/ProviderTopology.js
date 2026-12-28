@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState, useEffect, useCallback, useRef } from "react";
+import Image from "next/image";
 import VelaIcon from "@/shared/components/VelaIcon";
 import PropTypes from "prop-types";
 import {
@@ -20,6 +21,7 @@ import { getProviderIconSrc, markProviderIconMissing } from "@/shared/utils/prov
 // Energy orbs + electric sparks along active edges
 const KAME_PARTICLE_COUNT = 3;
 const SPARK_COUNT = 2;
+const FIT_OPTIONS = { padding: 0.34, duration: 200 };
 
 function getProviderConfig(providerId) {
   return AI_PROVIDERS[providerId] || { color: "#6b7280", name: providerId };
@@ -56,8 +58,11 @@ function ProviderNode({ data }) {
         style={{ backgroundColor: `${color}15` }}
       >
         {imageUrl && !imgError ? (
-          <img
+          <Image
             src={imageUrl}
+            width={24}
+            height={24}
+            unoptimized
             alt={label}
             className="w-6 h-6 rounded-sm object-contain"
             loading="lazy"
@@ -426,10 +431,9 @@ export default function ProviderTopology({ providers = [], activeProviders = [],
 
   const rfInstance = useRef(null);
   const containerRef = useRef(null);
-  const fitOpts = { padding: 0.34, duration: 200 };
   const onInit = useCallback((instance) => {
     rfInstance.current = instance;
-    setTimeout(() => instance.fitView(fitOpts), 50);
+    setTimeout(() => instance.fitView(FIT_OPTIONS), 50);
   }, []);
 
   // Re-fit on container resize
@@ -440,7 +444,7 @@ export default function ProviderTopology({ providers = [], activeProviders = [],
     const ro = new ResizeObserver(() => {
       clearTimeout(timer);
       timer = setTimeout(() => {
-        if (rfInstance.current) rfInstance.current.fitView(fitOpts);
+        if (rfInstance.current) rfInstance.current.fitView(FIT_OPTIONS);
       }, 120);
     });
     ro.observe(el);
@@ -453,7 +457,7 @@ export default function ProviderTopology({ providers = [], activeProviders = [],
   // Re-fit when node count/layout changes
   useEffect(() => {
     if (rfInstance.current) {
-      const id = setTimeout(() => rfInstance.current.fitView(fitOpts), 50);
+      const id = setTimeout(() => rfInstance.current.fitView(FIT_OPTIONS), 50);
       return () => clearTimeout(id);
     }
   }, [nodes.length]);
@@ -496,7 +500,7 @@ export default function ProviderTopology({ providers = [], activeProviders = [],
             nodeTypes={nodeTypes}
             edgeTypes={edgeTypes}
             fitView
-            fitViewOptions={fitOpts}
+            fitViewOptions={FIT_OPTIONS}
             minZoom={0.35}
             maxZoom={2}
             onInit={onInit}

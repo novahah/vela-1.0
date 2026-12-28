@@ -2,6 +2,7 @@
 // Generate the snapshot once (baseline) → after the refactor, re-running must match exactly.
 // Mocking proxyFetch + uuid-heavy executors is NOT needed here because only buildUrl/buildHeaders (pure) are called.
 import { describe, it, expect } from "vitest";
+import pkg from "../../package.json" with { type: "json" };
 import { PROVIDERS } from "../../open-sse/config/providers.js";
 import { DefaultExecutor } from "../../open-sse/executors/default.js";
 
@@ -24,13 +25,25 @@ const SPECIALIZED = new Set([
 ]);
 
 // Per-process / per-request values: kimi's random device name, minimax's session UUID.
-const VOLATILE_HEADERS = new Set(["x-msh-device-name", "x-mavis-session-id"]);
+const VOLATILE_HEADERS = new Set([
+  "x-msh-device-name", "x-mavis-session-id", "x-msh-device-model",
+  "x-request-id", "x-conversation-id", "x-conversation-request-id", "x-conversation-message-id",
+]);
+
+// Normalize only exact values supplied by the runtime. Incorrect values must still fail.
+const runtimeValues = new Map([
+  ["x-platform", process.platform], ["x-platform-version", process.version],
+  ["x-mavis-timezone-offset", String(-new Date().getTimezoneOffset() * 60)],
+  ["x-client-version", pkg.version], ["x-core-version", pkg.version], ["x-msh-version", pkg.version],
+]);
 
 // Sanitize headers: strip tokens + dynamic time fields (kimi X-Msh-Device-Id) so snapshots stay stable.
 function sanitize(headers) {
   const out = {};
   for (const [k, v] of Object.entries(headers)) {
     if (VOLATILE_HEADERS.has(k.toLowerCase())) { out[k] = "<VOLATILE>"; continue; }
+    if (runtimeValues.has(k.toLowerCase()) && v === runtimeValues.get(k.toLowerCase())) { out[k] = "<RUNTIME>"; continue; }
+    if (k.toLowerCase() === "user-agent" && v === `Vela/${pkg.version}`) { out[k] = "Vela/<VERSION>"; continue; }
     out[k] = typeof v === "string"
       ? v.replace(/Bearer .+/, "Bearer <TOK>")
           .replace(/sk-test-APIKEY|tok-test-ACCESS/g, "<CRED>")

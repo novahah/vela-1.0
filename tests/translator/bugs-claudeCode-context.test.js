@@ -1,6 +1,6 @@
 // Real Claude Code CLI requests (Claude format) → non-Claude provider via OpenAI bridge.
 // Focuses on context components a real CLI sends: system arrays w/ cache_control, thinking
-// signatures, tool_result with images, audio. KNOWN BUG = it.fails (source file:line in comments).
+// signatures and tool_result images.
 import { describe, it, expect } from "vitest";
 import "./registerAll.js";
 import { translateRequest } from "../../open-sse/translator/index.js";
@@ -39,24 +39,21 @@ describe("Claude Code CLI context → OpenAI", () => {
     expect(JSON.stringify(out)).toContain("step-by-step plan");
   });
 
-  // claude-to-openai.js:128 — redacted_thinking also dropped
-  // KNOWN BUG
-  it.fails("redacted_thinking block is not silently dropped", () => {
+  it("does not expose unsupported signed or redacted thinking to OpenAI", () => {
     const out = T(FORMATS.CLAUDE, FORMATS.OPENAI, {
       messages: [
         { role: "assistant", content: [
+          { type: "thinking", thinking: "private text", signature: "private signature" },
           { type: "redacted_thinking", data: "ENCRYPTED_BLOB" },
           { type: "text", text: "answer" },
         ] },
         { role: "user", content: "go" },
       ],
     });
-    expect(JSON.stringify(out)).toContain("ENCRYPTED_BLOB");
+    expect(out.messages[0]).toEqual({ role: "assistant", content: "answer" });
+    expect(JSON.stringify(out)).not.toMatch(/ENCRYPTED_BLOB|private text|private signature/);
   });
 
-  // claude-to-openai.js:155-173 — tool_result image block stringified into raw JSON
-  // KNOWN BUG
-  // Fixed in f4f06f29 ("keep tool-result images"): now a regression test.
   it("tool_result image block is preserved", () => {
     const out = T(FORMATS.CLAUDE, FORMATS.OPENAI, {
       messages: [
@@ -68,8 +65,11 @@ describe("Claude Code CLI context → OpenAI", () => {
         ] },
       ],
     });
-    const tool = out.messages.find((m) => m.role === "tool");
-    expect(tool?.content, "image turned into raw JSON").not.toMatch(/^\[/);
+    expect(out.messages[1]).toEqual({ role: "tool", tool_call_id: "call_1", content: "" });
+    expect(out.messages[2]).toEqual({ role: "user", content: [
+      { type: "text", text: "[Image from tool result call_1]" },
+      { type: "image_url", image_url: { url: "data:image/png;base64,IMG" } },
+    ] });
   });
 
   it("forwards Claude output_config.effort to CommandCode params.reasoning_effort", () => {

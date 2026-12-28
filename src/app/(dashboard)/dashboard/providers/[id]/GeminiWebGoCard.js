@@ -2,6 +2,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import useProviderResource from "../useProviderResource";
 import { Card, Badge, Button } from "@/shared/components";
 
 function formatReset(value) {
@@ -18,7 +19,6 @@ function formatReset(value) {
 export default function GeminiWebGoCard() {
   const [state, setState] = useState(null);
   const [quota, setQuota] = useState(null);
-  const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState("");
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [cookieText, setCookieText] = useState("");
@@ -26,23 +26,16 @@ export default function GeminiWebGoCard() {
   const [confirmDeleteId, setConfirmDeleteId] = useState(null);
   const [notice, setNotice] = useState(null);
 
-  const load = useCallback(async () => {
+  const readStatus = useCallback(async () => {
     try {
       const res = await fetch("/api/providers/gemini-web2api", { cache: "no-store" });
-      const data = await res.json();
-      setState(data);
-      return data;
+      return await res.json();
     } catch {
-      setState({ healthy: false, error: "Không gọi được API Gemini Web (Go)" });
-      return null;
-    } finally {
-      setLoading(false);
+      return { healthy: false, error: "Không gọi được API Gemini Web (Go)" };
     }
   }, []);
 
-  useEffect(() => {
-    load();
-  }, [load]);
+  const { loading, load, publish } = useProviderResource(readStatus, setState);
 
   // Poll automatically until Google login finishes and cookie + models + AGY are synced.
   useEffect(() => {
@@ -73,7 +66,7 @@ export default function GeminiWebGoCard() {
         body: JSON.stringify({ action, ...extra }),
       });
       const data = await res.json();
-      setState(data);
+      publish(data);
       const ok = res.ok && data.ok !== false;
       if (action === "browser-login" && ok) {
         const label = data?.profile ? ` (${data.profile})` : "";
@@ -110,7 +103,7 @@ export default function GeminiWebGoCard() {
     } finally {
       setBusy("");
     }
-  }, []);
+  }, [publish]);
 
   const healthy = Boolean(state?.healthy);
   const cookies = state?.cookies || { total: 0, enabled: 0, healthy: 0, items: [] };

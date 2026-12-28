@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import Modal from "./Modal";
 import Button from "./Button";
 import Badge from "./Badge";
@@ -16,20 +16,24 @@ export default function SmartPolicyModal({
   currentThreshold = 80,
   onSave,
 }) {
-  const [selectedPolicy, setSelectedPolicy] = useState("smart");
-  const [threshold, setThreshold] = useState(80);
+  if (!isOpen) return null;
+  const policy = !currentPolicy || currentPolicy.startsWith("smart-switch") ? "smart" : currentPolicy;
+  const percent = Math.round(currentThreshold * (currentThreshold <= 1 ? 100 : 1)) || 80;
+  return (
+    <PolicyForm
+      key={`${comboName}:${policy}:${percent}`}
+      comboName={comboName}
+      initialPolicy={policy}
+      initialThreshold={percent}
+      onClose={onClose}
+      onSave={onSave}
+    />
+  );
+}
 
-  useEffect(() => {
-    if (isOpen) {
-      let initialPolicy = currentPolicy || "smart";
-      if (initialPolicy.startsWith("smart-switch")) {
-        initialPolicy = "smart";
-      }
-      setSelectedPolicy(initialPolicy);
-      const parsedThresh = Math.round((currentThreshold || 0.8) * (currentThreshold <= 1 ? 100 : 1));
-      setThreshold(parsedThresh || 80);
-    }
-  }, [isOpen, currentPolicy, currentThreshold]);
+function PolicyForm({ comboName, initialPolicy, initialThreshold, onClose, onSave }) {
+  const [selectedPolicy, setSelectedPolicy] = useState(initialPolicy);
+  const [threshold, setThreshold] = useState(initialThreshold);
 
   const handleSave = () => {
     const finalThreshold = selectedPolicy === "custom"
@@ -84,7 +88,7 @@ export default function SmartPolicyModal({
 
   return (
     <Modal
-      isOpen={isOpen}
+      isOpen
       onClose={onClose}
       title={`${translate("Router Policy")} — ${comboName || translate("Combo")}`}
       size="lg"

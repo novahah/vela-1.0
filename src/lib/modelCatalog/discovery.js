@@ -321,7 +321,7 @@ const PROVIDER_MODELS_CONFIG = {
   openrouter: createOpenAIModelsConfig("https://openrouter.ai/api/v1/models"),
   nous: {
     ...createOpenAIModelsConfig(NOUS_MODELS_URL),
-    parseResponse: normalizeNousModels,
+    parseResponse: (data) => normalizeNousModels(data, { includePricing: true }),
   },
   commandcode: {
     customResolver: async (conn) => {
@@ -640,7 +640,18 @@ function normalizeCatalog(provider, rows) {
     if (!original && /^(omni-moderation|text-moderation|sora-|gpt-.*-realtime)/i.test(id)) continue;
     const name = [m.display_name, m.displayName, m.name, original?.name].find((v) => typeof v === "string" && v.trim());
     const model = { id, name: name || id };
-    if (m.isFree === true) model.isFree = true;
+    // Keep only the evidence used by isVelaModel. Dropping negative markers
+    // would let a paid row with a :free suffix back into public discovery.
+    if (typeof m.isFree === "boolean") model.isFree = m.isFree;
+    if (m.tier === "free" || m.tier === "paid") model.tier = m.tier;
+    if (m.pricing) {
+      for (const key of ["prompt", "completion", "request"]) {
+        const cost = m.pricing[key];
+        if (cost == null) continue;
+        if (typeof cost === "string" || Number.isFinite(cost)) (model.pricing ??= {})[key] = cost;
+        else model.isFree = false;
+      }
+    }
     if (kind) model.kind = kind;
     for (const key of MODEL_FIELDS) {
       const value = m[key];

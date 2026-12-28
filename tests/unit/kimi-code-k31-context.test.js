@@ -2,13 +2,15 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { getCapabilitiesForModel, setCatalogSource } from "open-sse/providers/capabilities.js";
 import { getDefaultModel, getModelsByProviderId } from "open-sse/config/providerModels.js";
 
+const aliases = vi.hoisted(() => vi.fn(async () => ({})));
+vi.mock("@/lib/db/repos/connectionsRepo.js", () => ({ readProviderCatalogs: async () => new Map() }));
 vi.mock("@/lib/localDb", () => ({
   getProviderConnections: async () => [{ id: "kimi-test", provider: "kimi", isActive: true }],
   getCombos: async () => [],
   getCustomModels: async () => [],
-  getModelAliases: async () => ({}),
+  getModelAliases: aliases,
 }));
-vi.mock("@/lib/disabledModelsDb", () => ({ getDisabledModels: async () => ({}) }));
+vi.mock("@/lib/disabledModelsDb", () => ({ getDisabledModels: async () => ({ oc: ["*"] }) }));
 
 const { buildModelsList } = await import("../../src/app/api/v1/models/route.js");
 afterEach(() => setCatalogSource(null));
@@ -26,10 +28,13 @@ describe("Kimi Code K3.1 context metadata (#5605)", () => {
     expect(getModelsByProviderId("kimi").find(model => model.id === id)).toBeDefined();
   });
 
-  it("advertises the correct context length to OpenAI-compatible model clients", async () => {
-    const models = await buildModelsList(["llm"], { skipDynamicFetch: true });
-    for (const id of ["k3.1-pro", "k3.1-pro-highspeed"]) {
-      expect(models.find(model => model.id === `kimi/${id}`)).toMatchObject({
+  it("preserves context for saved Kimi aliases without publishing the Coding Plan by default", async () => {
+    const defaults = await buildModelsList(["llm"]);
+    expect(defaults.some(({ id }) => id.startsWith("kimi/"))).toBe(false);
+    aliases.mockResolvedValueOnce({ standard: "kimi/k3.1-pro", fast: "kimi/k3.1-pro-highspeed" });
+    const models = await buildModelsList(["llm"]);
+    for (const id of ["standard", "fast", "kimi/k3.1-pro", "kimi/k3.1-pro-highspeed"]) {
+      expect(models.find(model => model.id === id)).toMatchObject({
         context_length: 1048576,
         capabilities: { contextWindow: 1048576, reasoning: true, vision: true },
       });

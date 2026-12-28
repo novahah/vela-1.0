@@ -16,12 +16,11 @@ export default function ApiKeySelect({ value, onChange, apiKeys = [], className 
     return subscribeKeyPresets(sync);
   }, []);
 
-  useEffect(() => {
-    if (pickerOpen) {
-      setDraftKey("");
-      setShowDraft(false);
-    }
-  }, [pickerOpen]);
+  const openPicker = () => {
+    setDraftKey("");
+    setShowDraft(false);
+    setPickerOpen(true);
+  };
 
   const mask = (key) => {
     if (!key) return "";
@@ -40,7 +39,7 @@ export default function ApiKeySelect({ value, onChange, apiKeys = [], className 
     setPickerOpen(false);
   };
 
-  const useCustom = () => {
+  const chooseCustom = () => {
     const key = draftKey.trim();
     if (key) choose(key);
   };
@@ -56,7 +55,7 @@ export default function ApiKeySelect({ value, onChange, apiKeys = [], className 
     <div className={className}>
       <button
         type="button"
-        onClick={() => setPickerOpen(true)}
+        onClick={openPicker}
         aria-haspopup="dialog"
         aria-expanded={pickerOpen}
         aria-label={`API key: ${selectedLabel}`}
@@ -123,7 +122,7 @@ export default function ApiKeySelect({ value, onChange, apiKeys = [], className 
                   type={showDraft ? "text" : "password"}
                   value={draftKey}
                   onChange={(event) => setDraftKey(event.target.value)}
-                  onKeyDown={(event) => { if (event.key === "Enter") useCustom(); }}
+                  onKeyDown={(event) => { if (event.key === "Enter") chooseCustom(); }}
                   placeholder="sk-..."
                   aria-label="Custom API key"
                   aria-describedby="custom-key-help"
@@ -140,7 +139,7 @@ export default function ApiKeySelect({ value, onChange, apiKeys = [], className 
                   <span className="material-symbols-outlined" style={{ fontSize: "16px" }}>{showDraft ? "visibility_off" : "visibility"}</span>
                 </button>
               </div>
-              <Button size="sm" onClick={useCustom} disabled={!draftKey.trim()}>
+              <Button size="sm" onClick={chooseCustom} disabled={!draftKey.trim()}>
                 Use key
               </Button>
             </div>

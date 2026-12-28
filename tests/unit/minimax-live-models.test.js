@@ -1,24 +1,45 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-const db = vi.hoisted(() => ({ connection: null }));
+const db = vi.hoisted(() => ({ connection: null, catalogs: new Map(), aliases: {} }));
+vi.mock("@/lib/db/repos/connectionsRepo.js", () => ({
+  getProviderConnections: async ({ provider }) => provider === db.connection.provider ? [db.connection] : [],
+  readProviderCatalogs: async () => db.catalogs,
+  saveProviderCatalog: async (conn, entry) => {
+    db.catalogs.set(conn.provider, structuredClone(entry));
+    return true;
+  },
+}));
+vi.mock("@/lib/network/connectionProxy", () => ({ resolveConnectionProxyConfig: async () => ({}) }));
 vi.mock("@/lib/localDb", () => ({
   getProviderConnections: async () => [db.connection],
   getCombos: async () => [],
   getCustomModels: async () => [],
-  getModelAliases: async () => ({}),
+  getModelAliases: async () => db.aliases,
 }));
-vi.mock("@/lib/disabledModelsDb", () => ({ getDisabledModels: async () => ({}) }));
+vi.mock("@/lib/disabledModelsDb", () => ({ getDisabledModels: async () => ({ oc: ["*"] }) }));
 vi.mock("@/models", () => ({ getProviderConnectionById: async () => db.connection }));
 
 import { resolveMiniMaxModels } from "../../open-sse/services/minimaxModels.js";
 import { buildModelsList } from "@/app/api/v1/models/route.js";
-import { GET as getDashboardModels } from "@/app/api/providers/[id]/models/route.js";
+import { GET, POST } from "@/app/api/providers/[id]/models/route.js";
 
 const OPENAI = "https://api.minimax.io/v1/models";
 const ANTHROPIC = "https://api.minimax.io/anthropic/v1/models";
 const connection = (id) => ({ id, provider: "minimax", apiKey: `fixture-${id}`, isActive: true });
 
+async function dashboard(handler) {
+  const { id } = db.connection;
+  const req = new Request(`http://localhost/api/providers/${id}/models`, {
+    method: handler === POST ? "POST" : "GET",
+  });
+  const res = await handler(req, { params: Promise.resolve({ id }) });
+  expect(res.status).toBe(200);
+  return res.json();
+}
+
 afterEach(() => {
+  db.catalogs.clear();
+  db.aliases = {};
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -63,24 +84,34 @@ describe("MiniMax live discovery", () => {
     expect(ids).not.toContain("MiniMax-B");
   });
 
-  it("publishes live IDs in both route lists and honors the explicit gateway model selection", async () => {
+  it("syncs both catalogs once, keeps paid defaults private, and honors enabled saved targets", async () => {
     db.connection = connection("routes");
-    vi.stubGlobal("fetch", async () => Response.json({ data: [{ id: "MiniMax-Newly-Listed" }] }));
-    const gateway = await buildModelsList(["llm"]);
-    expect(gateway.some(({ id }) => id === "minimax/MiniMax-Newly-Listed")).toBe(true);
-    const req = new Request("http://localhost/api/providers/routes/models");
-    const reply = await getDashboardModels(req, { params: Promise.resolve({ id: "routes" }) });
-    expect(reply.status).toBe(200);
-    expect((await reply.json()).models.some(({ id }) => id === "MiniMax-Newly-Listed")).toBe(true);
+    const fetch = vi.fn(async () => Response.json({ data: [{ id: "MiniMax-Newly-Listed" }] }));
+    vi.stubGlobal("fetch", fetch);
+    const synced = await dashboard(POST);
+    expect(synced.syncedAt).toEqual(expect.any(Number));
+    expect(synced.models.map(({ id }) => id)).toContain("MiniMax-Newly-Listed");
+    expect(await dashboard(GET)).toEqual(synced);
+    expect(await buildModelsList(["llm"])).toEqual([]);
+    db.aliases = { latest: "minimax/MiniMax-Newly-Listed", stable: "minimax/MiniMax-M4" };
+    const ids = (await buildModelsList(["llm"])).map(({ id }) => id);
+    expect(ids).toEqual(expect.arrayContaining(["latest", "stable"]));
     db.connection.providerSpecificData = { enabledModels: ["MiniMax-M4"] };
-    const restricted = await buildModelsList(["llm"]);
-    expect(restricted.some(({ id }) => id === "minimax/MiniMax-Newly-Listed")).toBe(false);
+    const restricted = (await buildModelsList(["llm"])).map(({ id }) => id);
+    expect(restricted).toContain("stable");
+    expect(restricted).not.toContain("latest");
+    expect(fetch).toHaveBeenCalledTimes(2);
   });
 
-  it("falls back to the static list when both endpoints fail on first use", async () => {
+  it("returns static dashboard rows without persisting a failed initial sync", async () => {
     db.connection = connection("offline");
-    vi.stubGlobal("fetch", async () => new Response(null, { status: 503 }));
-    const gateway = await buildModelsList(["llm"]);
-    expect(gateway.some(({ id }) => id === "minimax/MiniMax-M3.1-Flash")).toBe(true);
+    const fetch = vi.fn(async () => new Response(null, { status: 503 }));
+    vi.stubGlobal("fetch", fetch);
+    const result = await dashboard(POST);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(result.warning).toMatch(/no live models/i);
+    expect(result.models.map(({ id }) => id)).toContain("MiniMax-M3.1-Flash");
+    expect(db.catalogs.size).toBe(0);
+    expect(await buildModelsList(["llm"])).toEqual([]);
   });
 });

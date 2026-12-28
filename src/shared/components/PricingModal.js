@@ -1,54 +1,50 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
-import { getDefaultPricing, formatCost } from "open-sse/providers/pricing.js";
+import { getDefaultPricing } from "open-sse/providers/pricing.js";
 import { useDialogBehavior } from "./Modal";
 
 export default function PricingModal({ isOpen, onClose, onSave }) {
-  const [pricingData, setPricingData] = useState({});
-  const [loading, setLoading] = useState(true);
+  if (!isOpen) return null;
+  return <PricingEditor onClose={onClose} onSave={onSave} />;
+}
+
+function PricingEditor({ onClose, onSave }) {
+  const [pricingData, setPricingData] = useState(null);
+  const loading = pricingData === null;
   const [saving, setSaving] = useState(false);
   const panelRef = useRef(null);
-  useDialogBehavior({ isOpen, onClose, panelRef });
+  useDialogBehavior({ isOpen: true, onClose, panelRef });
 
   useEffect(() => {
-    if (isOpen) {
-      loadPricing();
-    }
-  }, [isOpen]);
-
-  const loadPricing = async () => {
-    setLoading(true);
-    try {
-      const response = await fetch("/api/pricing");
-      if (response.ok) {
-        const data = await response.json();
-        setPricingData(data);
-      } else {
-        // Fallback to defaults
-        const defaults = getDefaultPricing();
-        setPricingData(defaults);
+    let cancelled = false;
+    async function loadPricing() {
+      try {
+        const response = await fetch("/api/pricing");
+        const data = response.ok ? await response.json() : getDefaultPricing();
+        if (!cancelled) setPricingData(data);
+      } catch (error) {
+        if (cancelled) return;
+        console.error("Failed to load pricing:", error);
+        setPricingData(getDefaultPricing());
       }
-    } catch (error) {
-      console.error("Failed to load pricing:", error);
-      const defaults = getDefaultPricing();
-      setPricingData(defaults);
-    } finally {
-      setLoading(false);
     }
-  };
+
+    loadPricing();
+    return () => { cancelled = true; };
+  }, []);
 
   const handlePricingChange = (provider, model, field, value) => {
     const numValue = parseFloat(value);
     if (isNaN(numValue) || numValue < 0) return;
 
-    setPricingData(prev => {
-      const newData = { ...prev };
-      if (!newData[provider]) newData[provider] = {};
-      if (!newData[provider][model]) newData[provider][model] = {};
-      newData[provider][model][field] = numValue;
-      return newData;
-    });
+    setPricingData((prev) => ({
+      ...prev,
+      [provider]: {
+        ...prev[provider],
+        [model]: { ...prev[provider]?.[model], [field]: numValue },
+      },
+    }));
   };
 
   const handleSave = async () => {
@@ -90,10 +86,8 @@ export default function PricingModal({ isOpen, onClose, onSave }) {
     }
   };
 
-  if (!isOpen) return null;
-
   // Get all unique providers and models for display
-  const allProviders = Object.keys(pricingData).sort();
+  const allProviders = Object.keys(pricingData || {}).sort();
   const pricingFields = ["input", "output", "cached", "reasoning", "cache_creation"];
 
   return (
@@ -195,8 +189,8 @@ export default function PricingModal({ isOpen, onClose, onSave }) {
           <button
             type="button"
             onClick={handleReset}
+            disabled={loading || saving}
             className="px-4 py-2 text-sm text-red-700 dark:text-red-400 hover:bg-red-500/10 rounded border border-red-500/20 transition-colors"
-            disabled={saving}
           >
             Reset to Defaults
           </button>
@@ -213,7 +207,7 @@ export default function PricingModal({ isOpen, onClose, onSave }) {
               type="button"
               onClick={handleSave}
               className="px-4 py-2 text-sm bg-[#a85a8e] text-white rounded hover:bg-[#8b4474] transition-colors disabled:opacity-50"
-              disabled={saving}
+              disabled={loading || saving}
             >
               {saving ? "Saving..." : "Save Changes"}
             </button>

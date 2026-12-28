@@ -1,6 +1,7 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
+import { useState } from "react";
+import { useApiKey, useExpandedResource, useModelAliases, useToolField, useToolStatus } from "./useToolCard";
 import { Card, Button, ModelSelectModal, ManualConfigModal } from "@/shared/components";
 import Image from "next/image";
 import BaseUrlSelect from "./BaseUrlSelect";
@@ -11,6 +12,15 @@ import { CLI_TOOLS } from "@/shared/constants/cliTools";
 
 const ENDPOINT = "/api/cli-tools/hermes-settings";
 const HERMES_ROLES = CLI_TOOLS.hermes?.roles || [];
+
+function getRoleModels(settings) {
+  const roles = {};
+  if (settings?.delegation?.model) roles.delegation = settings.delegation.model;
+  for (const [role, config] of Object.entries(settings?.auxiliary || {})) {
+    if (config?.model) roles[role] = config.model;
+  }
+  return roles;
+}
 
 export default function HermesToolCard({
   tool,
@@ -27,28 +37,29 @@ export default function HermesToolCard({
   tailscaleEnabled,
   tailscaleUrl,
 }) {
-  const [hermesStatus, setHermesStatus] = useState(initialStatus || null);
-  const [checking, setChecking] = useState(false);
+  const [activeProfile, setActiveProfile] = useState("default");
+  const [profileData, fetchProfiles] = useExpandedResource(isExpanded, "/api/cli-tools/hermes-profiles");
+  const profiles = profileData?.profiles || [];
+  const [hermesStatus, checking, checkStatus] = useToolStatus(
+    isExpanded, activeProfile === "default" ? initialStatus : null, activeProfile, loadProfile
+  );
   const [applying, setApplying] = useState(false);
   const [restoring, setRestoring] = useState(false);
   const [message, setMessage] = useState(null);
-  const [selectedApiKey, setSelectedApiKey] = useState("");
-  const [selectedModel, setSelectedModel] = useState("");
-  const [roleModels, setRoleModels] = useState({});
+  const [selectedApiKey, setSelectedApiKey] = useApiKey(apiKeys);
+  const [selectedModel, setSelectedModel] = useToolField(hermesStatus?.settings?.model?.default || "");
+  const [roleModels, setRoleModels] = useToolField(getRoleModels(hermesStatus?.settings));
   const [modalTarget, setModalTarget] = useState("default");
   const [modalOpen, setModalOpen] = useState(false);
-  const [modelAliases, setModelAliases] = useState({});
+  const modelAliases = useModelAliases(isExpanded);
   const [showManualConfigModal, setShowManualConfigModal] = useState(false);
   const [customBaseUrl, setCustomBaseUrl] = useState("");
-  const [profiles, setProfiles] = useState([]);
-  const [activeProfile, setActiveProfile] = useState("default");
   const [applyingAll, setApplyingAll] = useState(false);
   const [copiedCommand, setCopiedCommand] = useState("");
   // Audio transcription via Vela: stt.provider "openai" + base_url override points
   // Hermes' speech-to-text at /v1/audio/transcriptions (per-profile, saved with Apply).
-  const [audioEnabled, setAudioEnabled] = useState(false);
-  const [sttModel, setSttModel] = useState("");
-  const hasInitializedModel = useRef(false);
+  const [audioEnabled, setAudioEnabled] = useToolField(!!hermesStatus?.hasVelaStt);
+  const [sttModel, setSttModel] = useToolField(hermesStatus?.hasVelaStt ? hermesStatus.settings?.stt?.model || "" : "");
 
   const currentBaseUrl = hermesStatus?.settings?.model?.base_url || "";
 
@@ -80,71 +91,30 @@ export default function HermesToolCard({
     not_configured: "Not configured",
   };
 
-  useEffect(() => {
-    if (apiKeys?.length > 0 && !selectedApiKey) {
-      setSelectedApiKey(apiKeys[0].key);
-    }
-  }, [apiKeys, selectedApiKey]);
-
-  useEffect(() => {
-    if (initialStatus) setHermesStatus(initialStatus);
-  }, [initialStatus]);
-
-  const fetchProfiles = async () => {
-    try {
-      const res = await fetch("/api/cli-tools/hermes-profiles");
-      const data = await res.json();
-      if (res.ok) setProfiles(data.profiles || []);
-    } catch (error) {
-      console.log("Error fetching hermes profiles:", error);
-    }
-  };
-
-  useEffect(() => {
-    if (isExpanded) {
-      if (!hermesStatus) checkStatus();
-      fetchModelAliases();
-      fetchProfiles();
-    }
-  }, [isExpanded]);
-
-  const fetchModelAliases = async () => {
-    try {
-      const res = await fetch("/api/models/alias");
-      const data = await res.json();
-      if (res.ok) setModelAliases(data.aliases || {});
-    } catch (error) {
-      console.log("Error fetching model aliases:", error);
-    }
-  };
-
-  useEffect(() => {
-    if (hermesStatus?.installed && !hasInitializedModel.current) {
-      hasInitializedModel.current = true;
-      const cfg = hermesStatus.settings?.model;
-      // Always reset both: stale values from the previously selected profile must not leak in.
-      setSelectedModel(cfg?.default || "");
-      const initial = {};
-      if (hermesStatus.settings?.delegation?.model) initial.delegation = hermesStatus.settings.delegation.model;
-      for (const [role, rcfg] of Object.entries(hermesStatus.settings?.auxiliary || {})) {
-        if (rcfg?.model) initial[role] = rcfg.model;
-      }
-      setRoleModels(initial);
-      setAudioEnabled(!!hermesStatus.hasVelaStt);
-      setSttModel(hermesStatus.hasVelaStt ? hermesStatus.settings?.stt?.model || "" : "");
-    }
-  }, [hermesStatus]);
-
   const selectProfile = (name) => {
     if (name === activeProfile) return;
     setActiveProfile(name);
-    hasInitializedModel.current = false;
     setMessage(null);
     setCustomBaseUrl("");
-    setAudioEnabled(false);
-    setSttModel("");
-    checkStatus(name);
+    setSelectedModel(undefined);
+    setRoleModels(undefined);
+    setAudioEnabled(undefined);
+    setSttModel(undefined);
   };
+
+  async function loadProfile(signal) {
+    const res = await fetch(`${ENDPOINT}?profile=${encodeURIComponent(activeProfile)}`, { signal });
+    const data = await res.json();
+    if (signal.aborted || res.ok) return data;
+    if (res.status === 404 && activeProfile !== "default") {
+      // A deleted profile must not leave its values in the default form.
+      fetchProfiles();
+      selectProfile("default");
+    }
+    const error = data.error || "Failed to load Hermes settings";
+    setMessage({ type: "error", text: error });
+    return { installed: false, error };
+  }
 
   const copyCommand = async (cmd) => {
     try {
@@ -153,28 +123,6 @@ export default function HermesToolCard({
       setTimeout(() => setCopiedCommand(""), 2000);
     } catch (error) {
       console.log("Copy failed", error);
-    }
-  };
-
-  const checkStatus = async (profile = activeProfile) => {
-    setChecking(true);
-    try {
-      const res = await fetch(`${ENDPOINT}?profile=${encodeURIComponent(profile)}`);
-      const data = await res.json();
-      if (res.ok) {
-        setHermesStatus(data);
-      } else {
-        setMessage({ type: "error", text: data.error || "Failed to load Hermes settings" });
-        if (res.status === 404) {
-          // Profile disappeared (e.g. deleted in another tab) — fall back to default.
-          fetchProfiles();
-          setActiveProfile("default");
-        }
-      }
-    } catch (error) {
-      setHermesStatus({ installed: false, error: error.message });
-    } finally {
-      setChecking(false);
     }
   };
 
@@ -431,6 +379,7 @@ export default function HermesToolCard({
                         <button
                           key={p.name}
                           onClick={() => selectProfile(p.name)}
+                          disabled={applying || applyingAll || restoring}
                           title={p.isDefault ? `Default profile — ${STATUS_LABEL[status]}` : `${p.command} — ${STATUS_LABEL[status]}`}
                           className={`flex items-center gap-1.5 h-9 rounded-full px-3 border text-xs transition-colors ${
                             active

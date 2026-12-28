@@ -22,8 +22,13 @@ const PROVIDER_ORDER = [
   ...Object.keys(APIKEY_PROVIDERS),
 ];
 
-export default function ModelSelectModal({
-  isOpen,
+export default function ModelSelectModal({ isOpen, ...props }) {
+  const { getCaps } = useModelCaps();
+  return isOpen ? <ModelPicker {...props} getCaps={getCaps} /> : null;
+}
+
+function ModelPicker({
+  getCaps,
   onClose,
   onSelect,
   onDeselect,
@@ -43,24 +48,6 @@ export default function ModelSelectModal({
   // Live-fetched connections on modal open, fallback to activeProviders prop
   const [fetchedConnections, setFetchedConnections] = useState(null);
   const [liveModelsByProvider, setLiveModelsByProvider] = useState({});
-
-  const fetchConnections = async () => {
-    try {
-      const res = await fetch("/api/providers?include=models", { cache: "no-store" });
-      if (!res.ok) throw new Error(`Failed to fetch providers: ${res.status}`);
-      const data = await res.json();
-      setFetchedConnections(data.connections || []);
-      setLiveModelsByProvider(data.liveModels || {});
-    } catch (error) {
-      console.error("Error fetching providers in ModelSelectModal:", error);
-      setFetchedConnections([]);
-      setLiveModelsByProvider({});
-    }
-  };
-
-  useEffect(() => {
-    if (isOpen) fetchConnections();
-  }, [isOpen]);
 
   const effectiveConnections = useMemo(() => {
     return fetchedConnections !== null ? fetchedConnections : (activeProviders || []);
@@ -82,75 +69,39 @@ export default function ModelSelectModal({
     return getDeactivatedProviderIds(effectiveConnections);
   }, [effectiveConnections]);
 
-  const { getCaps } = useModelCaps();
   const [searchQuery, setSearchQuery] = useState("");
   const [combos, setCombos] = useState([]);
   const [providerNodes, setProviderNodes] = useState([]);
   const [customModels, setCustomModels] = useState([]);
   const [disabledModels, setDisabledModels] = useState({});
-  const fetchCombos = async () => {
-    try {
-      const res = await fetch("/api/combos");
-      if (!res.ok) throw new Error(`Failed to fetch combos: ${res.status}`);
-      const data = await res.json();
-      setCombos(data.combos || []);
-    } catch (error) {
-      console.error("Error fetching combos:", error);
-      setCombos([]);
-    }
-  };
 
+  // Each resource can populate the picker independently, but only for this opening.
   useEffect(() => {
-    if (isOpen) fetchCombos();
-  }, [isOpen]);
-
-  const fetchProviderNodes = async () => {
-    try {
-      const res = await fetch("/api/provider-nodes");
-      if (!res.ok) throw new Error(`Failed to fetch provider nodes: ${res.status}`);
-      const data = await res.json();
-      setProviderNodes(data.nodes || []);
-    } catch (error) {
-      console.error("Error fetching provider nodes:", error);
-      setProviderNodes([]);
+    let closed = false;
+    async function load(request, label, apply) {
+      let data;
+      try {
+        const res = await request;
+        if (!res.ok) throw new Error(`Failed to fetch ${label}: ${res.status}`);
+        data = (await res.json()) || {};
+      } catch (error) {
+        if (closed) return;
+        console.error(`Error fetching ${label}:`, error);
+        data = {};
+      }
+      if (!closed) apply(data);
     }
-  };
 
-  useEffect(() => {
-    if (isOpen) fetchProviderNodes();
-  }, [isOpen]);
-
-  const fetchCustomModels = async () => {
-    try {
-      const res = await fetch("/api/models/custom");
-      if (!res.ok) throw new Error(`Failed to fetch custom models: ${res.status}`);
-      const data = await res.json();
-      setCustomModels(data.models || []);
-    } catch (error) {
-      console.error("Error fetching custom models:", error);
-      setCustomModels([]);
-    }
-  };
-
-  useEffect(() => {
-    if (isOpen) fetchCustomModels();
-  }, [isOpen]);
-
-  const fetchDisabledModels = async () => {
-    try {
-      const res = await fetch("/api/models/disabled");
-      if (!res.ok) throw new Error(`Failed to fetch disabled models: ${res.status}`);
-      const data = await res.json();
-      setDisabledModels(data.disabled || {});
-    } catch (error) {
-      console.error("Error fetching disabled models:", error);
-      setDisabledModels({});
-    }
-  };
-
-  useEffect(() => {
-    if (isOpen) fetchDisabledModels();
-  }, [isOpen]);
+    load(fetch("/api/providers?include=models", { cache: "no-store" }), "providers", (data) => {
+      setFetchedConnections(data.connections || []);
+      setLiveModelsByProvider(data.liveModels || {});
+    });
+    load(fetch("/api/combos"), "combos", (data) => setCombos(data.combos || []));
+    load(fetch("/api/provider-nodes"), "provider nodes", (data) => setProviderNodes(data.nodes || []));
+    load(fetch("/api/models/custom"), "custom models", (data) => setCustomModels(data.models || []));
+    load(fetch("/api/models/disabled"), "disabled models", (data) => setDisabledModels(data.disabled || {}));
+    return () => { closed = true; };
+  }, []);
 
   const allProviders = useMemo(() => ({ ...OAUTH_PROVIDERS, ...FREE_PROVIDERS, ...FREE_TIER_PROVIDERS, ...APIKEY_PROVIDERS }), []);
 
@@ -398,15 +349,15 @@ export default function ModelSelectModal({
     return combos.filter(c => matchesSearch(c.name, parsedQuery));
   }, [combos, parsedQuery, kindFilter, capFilter]);
 
-  // Sort models alphabetically, with added models floated to top
-  const sortModels = (models) => {
-    const added = models.filter(m => addedModelValues.includes(m.value)).sort((a, b) => a.name.localeCompare(b.name));
-    const rest = models.filter(m => !addedModelValues.includes(m.value)).sort((a, b) => a.name.localeCompare(b.name));
-    return [...added, ...rest];
-  };
-
   // Filter models by search query (supports substring, regex, and negation !token / -token)
   const filteredGroups = useMemo(() => {
+    // Sort models alphabetically, with added models floated to top
+    const sortModels = (models) => {
+      const added = models.filter(m => addedModelValues.includes(m.value)).sort((a, b) => a.name.localeCompare(b.name));
+      const rest = models.filter(m => !addedModelValues.includes(m.value)).sort((a, b) => a.name.localeCompare(b.name));
+      return [...added, ...rest];
+    };
+
     const filtered = {};
     Object.entries(groupedModels).forEach(([providerId, group]) => {
       let models = group.models;
@@ -444,7 +395,7 @@ export default function ModelSelectModal({
     });
 
     return filtered;
-  }, [groupedModels, parsedQuery, addedModelValues, allowProviderWildcard]);
+  }, [groupedModels, parsedQuery, addedModelValues, allowProviderWildcard, capFilter, getCaps]);
 
   // Visible models available for batch actions (excluding placeholders)
   const visibleModels = useMemo(() => {
@@ -495,19 +446,13 @@ export default function ModelSelectModal({
       onSelect(model);
     }
 
-    if (closeOnSelect) {
-      onClose();
-      setSearchQuery("");
-    }
+    if (closeOnSelect) onClose();
   };
 
   return (
     <Modal
-      isOpen={isOpen}
-      onClose={() => {
-        onClose();
-        setSearchQuery("");
-      }}
+      isOpen
+      onClose={onClose}
       title={title}
       size={size}
       className="p-4!"

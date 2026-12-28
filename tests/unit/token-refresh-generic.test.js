@@ -8,6 +8,12 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
+// The real transport installs its own global fetch. Keep the fixture on the test boundary.
+vi.mock("../../open-sse/utils/proxyFetch.js", () => ({
+  proxyAwareFetch: (...args) => globalThis.fetch(...args),
+  default: (...args) => globalThis.fetch(...args),
+}));
+
 const originalFetch = global.fetch;
 
 function mockFetchOnce(payload, { ok = true, status = 200 } = {}) {
@@ -22,6 +28,8 @@ function mockFetchOnce(payload, { ok = true, status = 200 } = {}) {
 }
 
 describe("refreshAccessToken — config-driven profiles", () => {
+  beforeEach(() => vi.stubEnv("VELA_IFLOW_CLIENT_SECRET", "fixture-only"));
+  afterEach(() => vi.unstubAllEnvs());
   beforeEach(() => { vi.clearAllMocks(); vi.resetModules(); global.fetch = originalFetch; });
   afterEach(() => { global.fetch = originalFetch; });
 

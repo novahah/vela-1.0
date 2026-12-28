@@ -188,6 +188,11 @@ function handlesThinkingBlocks(provider, policy) {
   return policy.protocol === "anthropic" || policy.textOnly || provider?.startsWith("anthropic-compatible");
 }
 
+// OpenAI reasoning text cannot stand in for a signed Anthropic block.
+export function acceptsUnsignedThinking(provider, model, policy = claudeReplayPolicy(provider, model)) {
+  return policy.protocol !== "anthropic" && handlesThinkingBlocks(provider, policy);
+}
+
 // Redacted blocks carry data, not a signature field. Never log either value.
 function isKeepableClaudeBlock(block, binding) {
   const redacted = block.type === CLAUDE_BLOCK.REDACTED_THINKING;

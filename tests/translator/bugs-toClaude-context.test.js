@@ -10,19 +10,19 @@ const T = (body) =>
   translateRequest(FORMATS.OPENAI, FORMATS.CLAUDE, "m", body, true, null, "anthropic-compatible-x");
 
 describe("OpenAI → Claude context mapping", () => {
-  // openai-to-claude.js:124-134 — always injects CLAUDE_SYSTEM_PROMPT ("You are Claude Code")
-  // KNOWN BUG: pollutes requests for non-official Claude-compatible providers
-  it.fails("does not inject Claude Code system prompt for compatible providers", () => {
+  it("does not inject Claude Code system prompt for compatible providers", () => {
     const out = T({ messages: [{ role: "user", content: "hi" }] });
-    expect(JSON.stringify(out.system), "Claude Code prompt injected").not.toContain("Claude Code");
+    expect(JSON.stringify(out.system ?? []), "Claude Code prompt injected").not.toContain("Claude Code");
   });
 
-  // KNOWN BUG: assistant.reasoning_content is dropped on the openai→claude leg. c4f80d30
-  // flipped this to a plain `it`, but its change only handles DeepSeek thinking blocks;
-  // the mapping was never implemented (the test fails at c4f80d30 itself). An unsigned
-  // thinking block is only valid for compatible providers (Anthropic requires a
-  // signature), so a fix has to be provider-aware.
-  it.fails("assistant reasoning_content becomes a thinking block", () => {
+  it("keeps caller instructions on a Responses → compatible Messages request", () => {
+    const out = translateRequest(FORMATS.OPENAI_RESPONSES, FORMATS.CLAUDE, "m", {
+      instructions: "Reply in Vietnamese", input: "hi",
+    }, true, null, "anthropic-compatible-local");
+    expect(out.system.map(b => b.text)).toEqual(["Reply in Vietnamese"]);
+  });
+
+  it("maps plain assistant reasoning to unsigned thinking on a compatible transport", () => {
     const out = T({
       messages: [
         { role: "user", content: "q" },
@@ -30,35 +30,115 @@ describe("OpenAI → Claude context mapping", () => {
         { role: "user", content: "next" },
       ],
     });
-    expect(JSON.stringify(out), "reasoning_content lost").toContain("my hidden reasoning");
-    const assistant = out.messages.find((m) => m.role === "assistant");
-    expect(assistant.content[0]).toEqual(expect.objectContaining({
-      type: "thinking",
-      thinking: "my hidden reasoning",
-    }));
+    const assistant = out.messages.find(m => m.role === "assistant");
+    expect(assistant.content[0]).toEqual({ type: "thinking", thinking: "my hidden reasoning" });
+    expect(assistant.content[1]).toMatchObject({ type: "text", text: "a" });
   });
 
-  // openai-to-claude.js:298 — tool_choice "none" mapped to {type:"auto"} (loses "do not call" intent)
-  // KNOWN BUG
-  it.fails("tool_choice=none is not turned into auto", () => {
+  it.each(["claude", "anthropic", "unknown"])("does not invent signed thinking for %s", (provider) => {
+    const out = translateRequest(FORMATS.OPENAI, FORMATS.CLAUDE, "m", {
+      messages: [
+        { role: "user", content: "q" },
+        { role: "assistant", content: "a", reasoning_content: "private text", reasoning_opaque: "opaque" },
+        { role: "user", content: "next" },
+      ],
+    }, true, null, provider);
+    const assistant = out.messages.find(m => m.role === "assistant");
+    expect(assistant.content).toEqual([expect.objectContaining({ type: "text", text: "a" })]);
+    expect(JSON.stringify(out)).not.toMatch(/private text|opaque/);
+  });
+
+  it("uses real reasoning before tool_use on a text-only transport", () => {
+    const out = translateRequest(FORMATS.OPENAI, FORMATS.CLAUDE, "deepseek-v4-pro", {
+      thinking: { type: "enabled" },
+      messages: [
+        { role: "user", content: "q" },
+        { role: "assistant", content: null, reasoning_content: "inspect", tool_calls: [
+          { id: "call_1", type: "function", function: { name: "read", arguments: "{}" } },
+        ] },
+        { role: "tool", tool_call_id: "call_1", content: "ok" },
+      ],
+    }, true, null, "deepseek");
+    expect(out.messages[1].content).toEqual([
+      { type: "thinking", thinking: "inspect" },
+      expect.objectContaining({ type: "tool_use", id: "call_1" }),
+    ]);
+  });
+
+  it("does not copy signed or redacted blocks out of OpenAI history", () => {
+    const out = T({ messages: [
+      { role: "user", content: "q" },
+      { role: "assistant", content: [
+        { type: "thinking", thinking: "private text", signature: "foreign" },
+        { type: "redacted_thinking", data: "opaque" },
+        { type: "text", text: "answer" },
+      ] },
+      { role: "user", content: "next" },
+    ] });
+    expect(out.messages[1].content).toEqual([expect.objectContaining({ type: "text", text: "answer" })]);
+    expect(JSON.stringify(out)).not.toMatch(/private text|foreign|opaque/);
+  });
+
+  it("keeps one plain thinking block without copying opaque extensions", () => {
+    const out = T({ messages: [
+      { role: "user", content: "q" },
+      { role: "assistant", reasoning_content: "duplicate", content: [
+        { type: "thinking", thinking: "original", reasoning_opaque: "private" },
+        { type: "text", text: "a" },
+      ] },
+      { role: "user", content: "next" },
+    ] });
+    expect(out.messages[1].content).toEqual([
+      { type: "thinking", thinking: "original" },
+      expect.objectContaining({ type: "text", text: "a" }),
+    ]);
+  });
+
+  it("preserves tool_choice=none", () => {
     const out = T({
       messages: [{ role: "user", content: "hi" }],
       tools: [{ type: "function", function: { name: "f", parameters: { type: "object", properties: {} } } }],
       tool_choice: "none",
     });
-    expect(out.tool_choice?.type, "none became auto → model may call tools").not.toBe("auto");
+    expect(out.tool_choice).toEqual({ type: "none" });
   });
 
-  // getContentBlocksFromMessage — no input_audio branch → audio dropped
-  // KNOWN BUG
-  it.fails("input_audio content is preserved", () => {
+  it("omits unsupported input_audio without losing adjacent text", () => {
     const out = T({
       messages: [{ role: "user", content: [
         { type: "text", text: "transcribe" },
         { type: "input_audio", input_audio: { data: "AUDIO_B64", format: "wav" } },
       ] }],
     });
-    expect(JSON.stringify(out), "audio dropped").toContain("AUDIO_B64");
+    expect(out.messages[0].content).toEqual([{ type: "text", text: "transcribe" }]);
+    expect(JSON.stringify(out)).not.toContain("AUDIO_B64");
+  });
+
+  it("rejects unsupported audio-only turns instead of inventing user text", () => {
+    const audio = { role: "user", content: [{ type: "input_audio", input_audio: { data: "YQ==", format: "wav" } }] };
+    expect(T({ messages: [audio] })).toBeNull();
+    expect(T({ messages: [{ role: "user", content: "q" }, { role: "assistant", content: "a" }, audio] })).toBeNull();
+  });
+
+  it("filters unsupported tool content without discarding native documents or references", () => {
+    const audio = { type: "input_audio", input_audio: { data: "YQ==", format: "wav" } };
+    const document = { type: "document", source: { type: "text", media_type: "text/plain", data: "report" } };
+    const reference = { type: "tool_reference", tool_name: "search" };
+    const out = T({ messages: [
+      { role: "user", content: "inspect" },
+      { role: "assistant", tool_calls: ["a", "b"].map(id => ({
+        id, type: "function", function: { name: "lookup", arguments: "{}" },
+      })) },
+      { role: "tool", tool_call_id: "a", content: [audio] },
+      { role: "user", content: [{ type: "tool_result", tool_use_id: "b", content: [
+        document, audio, reference, { type: "redacted_thinking", data: "opaque" },
+      ] }] },
+    ] });
+    expect(out.messages[2].content).toMatchObject([
+      { type: "tool_result", tool_use_id: "a", content: "" },
+      { type: "tool_result", tool_use_id: "b", content: [document, reference] },
+    ]);
+    expect(JSON.stringify(out)).not.toMatch(/input_audio|opaque/);
   });
 
   // openai-to-claude.js:235-251 — remote http image_url is kept (regression guard)

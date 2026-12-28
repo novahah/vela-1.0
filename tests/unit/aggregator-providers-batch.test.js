@@ -1,18 +1,16 @@
-import { describe, expect, it } from "vitest";
-import { existsSync, readFileSync } from "node:fs";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
+import { discoverConnectionModels } from "@/lib/modelCatalog/discovery.js";
+import { supportsLiveCatalog } from "@/shared/utils/selectableModels.js";
 import REGISTRY from "../../open-sse/providers/registry/index.js";
 import { PROVIDERS } from "../../open-sse/providers/index.js";
 import { getExecutor } from "../../open-sse/executors/index.js";
 import { DefaultExecutor } from "../../open-sse/executors/default.js";
 
-/**
- * OpenAI-compatible aggregator providers. Each was verified by probing the
- * live /v1/models endpoint: a 401 with a structured error body confirms a
- * real API behind the host, and Dahl/Kira answer 200 with no credentials.
- */
+vi.mock("@/lib/network/connectionProxy", () => ({ resolveConnectionProxyConfig: async () => ({}) }));
 const BATCH = [
   {
     id: "dahl",
@@ -94,28 +92,25 @@ describe("provider icons", () => {
   });
 });
 
-describe("authenticated model discovery", () => {
-  const ROUTE = join(
-    dirname(fileURLToPath(import.meta.url)), "..", "..",
-    "src", "app", "api", "providers", "[id]", "models", "route.js"
-  );
-  const source = readFileSync(ROUTE, "utf8");
+describe.each(BATCH)("$id authenticated model discovery", (provider) => {
+  afterEach(() => vi.unstubAllGlobals());
 
-  it("registers every batch provider in the /models resolver", () => {
-    // Without an entry here the route answers
-    // 400 "Provider X does not support models listing" and live discovery
-    // silently fails once a key is saved.
-    for (const p of BATCH.map((x) => x.id)) {
-      expect(source).toContain(`${p}: createOpenAIModelsConfig(`);
-    }
+  it("is eligible for sync only while the connection is active", () => {
+    expect(supportsLiveCatalog({ provider: provider.id, isActive: true })).toBe(true);
+    expect(supportsLiveCatalog({ provider: provider.id, isActive: false })).toBe(false);
   });
 
-  it("points each entry at that provider's own /models URL", () => {
-    for (const p of BATCH) {
-      const line = source.split("\n").find((l) => l.trim().startsWith(`${p.id}: createOpenAIModelsConfig(`));
-      expect(line, `no models entry for ${p.id}`).toBeTruthy();
-      expect(line).toContain(p.modelsUrl);
-    }
+  it("requests its own models endpoint and normalizes the response", async () => {
+    const fetch = vi.fn(async () => Response.json({ data: [
+      { id: "vendor/chat", context_length: 128000 }, { id: "vendor/chat" }, { id: "hidden", hidden: true },
+    ] }));
+    vi.stubGlobal("fetch", fetch);
+    const result = await discoverConnectionModels({ provider: provider.id, apiKey: "fixture" });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(fetch).toHaveBeenCalledWith(provider.modelsUrl, expect.objectContaining({
+      method: "GET", headers: expect.objectContaining({ Authorization: "Bearer fixture" }),
+    }));
+    expect(result.models).toMatchObject([{ id: "vendor/chat", contextLength: 128000 }]);
   });
 });
 

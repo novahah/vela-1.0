@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import { formatResetTime, getRemainingPercentage } from "./utils";
+import { useMemo, useState } from "react";
+import { formatResetTime, getQuotaVisibilityKey, getRemainingPercentage } from "./utils";
 
 const PAGE_SIZE = 10;
 
@@ -91,8 +91,6 @@ export default function QuotaTable({
   showSortLabel = false,
   onHideQuota = null,
 }) {
-  const [page, setPage] = useState(1);
-
   const normalizedQuotas = useMemo(
     () => quotas.map((quota, index) => ({
       ...quota,
@@ -107,20 +105,24 @@ export default function QuotaTable({
     [normalizedQuotas, sortMode],
   );
 
-  const totalPages = Math.max(1, Math.ceil(sortedQuotas.length / PAGE_SIZE));
+  if (sortedQuotas.length === 0) return null;
 
-  useEffect(() => {
-    setPage(1);
-  }, [sortMode, quotas]);
+  // A new array with the same visible quotas should not reset the page.
+  const pageKey = JSON.stringify([sortMode, ...quotas.map(getQuotaVisibilityKey)]);
+  return (
+    <QuotaRows
+      key={pageKey}
+      sortedQuotas={sortedQuotas}
+      compact={compact}
+      showSortLabel={showSortLabel}
+      onHideQuota={onHideQuota}
+    />
+  );
+}
 
-  useEffect(() => {
-    setPage((currentPage) => Math.min(currentPage, totalPages));
-  }, [totalPages]);
-
-  if (!quotas || quotas.length === 0) {
-    return null;
-  }
-
+function QuotaRows({ sortedQuotas, compact, showSortLabel, onHideQuota }) {
+  const [page, setPage] = useState(1);
+  const totalPages = Math.ceil(sortedQuotas.length / PAGE_SIZE);
   const currentPageRows = sortedQuotas.slice(
     (page - 1) * PAGE_SIZE,
     page * PAGE_SIZE,

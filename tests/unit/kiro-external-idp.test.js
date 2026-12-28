@@ -1,5 +1,11 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
+// The real transport installs its own global fetch. Keep the fixture on the test boundary.
+vi.mock("../../open-sse/utils/proxyFetch.js", () => ({
+  proxyAwareFetch: (...args) => globalThis.fetch(...args),
+  default: (...args) => globalThis.fetch(...args),
+}));
+
 const originalFetch = global.fetch;
 const TEST_CLIENT_ID = "00000000-0000-4000-8000-000000000000";
 const TEST_SCOPE = `api://${TEST_CLIENT_ID}/codewhisperer:conversations offline_access`;
@@ -20,7 +26,6 @@ describe("Kiro external_idp (CLIProxyAPI) import and refresh", () => {
   afterEach(() => {
     vi.doUnmock("next/server");
     vi.doUnmock("@/models");
-    vi.doUnmock("../../open-sse/utils/proxyFetch.js");
     global.fetch = originalFetch;
   });
 

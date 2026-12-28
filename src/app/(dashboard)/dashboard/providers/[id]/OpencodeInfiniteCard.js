@@ -1,31 +1,25 @@
 // src/app/(dashboard)/dashboard/providers/[id]/OpencodeInfiniteCard.js — live sidecar status & rotation controls.
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useState } from "react";
+import useProviderResource from "../useProviderResource";
 import { Card, Badge, Button } from "@/shared/components";
 
 export default function OpencodeInfiniteCard() {
   const [state, setState] = useState(null);
-  const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState("");
   const [notice, setNotice] = useState(null);
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  const readStatus = useCallback(async () => {
     try {
       const res = await fetch("/api/providers/opencode/infinite", { cache: "no-store" });
-      const data = await res.json();
-      setState(data);
+      return await res.json();
     } catch {
-      setState({ healthy: false, status: { ok: false, message: "Request failed" } });
-    } finally {
-      setLoading(false);
+      return { healthy: false, status: { ok: false, message: "Request failed" } };
     }
   }, []);
 
-  useEffect(() => {
-    load();
-  }, [load]);
+  const { loading, refreshing, refresh, publish } = useProviderResource(readStatus, setState);
 
   const act = useCallback(async (action, extra = {}) => {
     setBusy(action === "mode" ? `mode:${extra.mode}` : action);
@@ -37,7 +31,7 @@ export default function OpencodeInfiniteCard() {
         body: JSON.stringify({ action, ...extra }),
       });
       const data = await res.json();
-      setState(data);
+      publish(data);
       const ok = res.ok && data.ok !== false;
       const detail = data?.result?.ip
         ? `Exit IP: ${data.result.ip}`
@@ -48,7 +42,7 @@ export default function OpencodeInfiniteCard() {
     } finally {
       setBusy("");
     }
-  }, []);
+  }, [publish]);
 
   const st = state?.status || {};
   const circuit = state?.circuit || {};
@@ -65,7 +59,7 @@ export default function OpencodeInfiniteCard() {
           <div className="min-w-0">
             <div className="flex items-center gap-2">
               <p className="text-sm font-semibold">OpenCode Infinite</p>
-              {loading ? (
+              {loading || refreshing ? (
                 <Badge variant="default" size="sm">Checking</Badge>
               ) : healthy ? (
                 <Badge variant="success" size="sm">Running</Badge>
@@ -85,7 +79,7 @@ export default function OpencodeInfiniteCard() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <Button size="sm" variant="secondary" icon="refresh" disabled={loading || !!busy} onClick={load}>
+          <Button size="sm" variant="secondary" icon="refresh" disabled={loading || refreshing || !!busy} onClick={refresh}>
             Refresh
           </Button>
           <Button size="sm" variant="primary" icon="autorenew" disabled={!healthy || !!busy} onClick={() => act("rotate")}>

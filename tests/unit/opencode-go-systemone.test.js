@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { handleSystemoneCore } from "../../open-sse/handlers/systemoneCore.js";
 
+vi.mock("@/lib/db/repos/connectionsRepo.js", () => ({ readProviderCatalogs: async () => new Map() }));
 vi.mock("@/lib/localDb", () => ({
   getProviderConnections: vi.fn(async () => [{ provider: "opencode-go", isActive: true }]),
   getCombos: vi.fn(async () => []),
@@ -16,11 +17,18 @@ const alias = `ocg/${model}`;
 afterEach(() => vi.unstubAllGlobals());
 
 describe("OpenCode Go System One", () => {
-  it("lists Jev in System One and keeps it out of the text-model catalog", async () => {
+  it("lists free Jev only in System One without advertising the Go subscription", async () => {
+    const fetch = vi.fn(async () => Response.json({ data: [
+      { id: "jev-1.13-free" }, { id: "example-free" }, { id: model },
+    ] }));
+    vi.stubGlobal("fetch", fetch);
     const systemone = await buildModelsList(["systemone"], { skipDynamicFetch: true });
     const chat = await buildModelsList(["llm"], { skipDynamicFetch: true });
-    expect(systemone).toEqual(expect.arrayContaining([expect.objectContaining({ id: alias })]));
-    expect(chat.map((entry) => entry.id)).not.toContain(alias);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(systemone.map(({ id }) => id)).toEqual(["oc/jev-1.13-free"]);
+    expect(chat.map(({ id }) => id)).toContain("oc/example-free");
+    expect(chat.map(({ id }) => id)).not.toContain("oc/jev-1.13-free");
+    expect(chat.map(({ id }) => id)).not.toContain(alias);
   });
 
   it("posts Jev requests with Go bearer auth and returns decision data and usage", async () => {

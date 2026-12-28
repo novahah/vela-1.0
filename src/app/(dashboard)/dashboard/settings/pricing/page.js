@@ -11,28 +11,31 @@ export default function PricingSettingsPage() {
   const [showModal, setShowModal] = useState(false);
   const [currentPricing, setCurrentPricing] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [revision, setRevision] = useState(0);
 
   useEffect(() => {
-    loadPricing();
-  }, []);
-
-  const loadPricing = async () => {
-    setLoading(true);
-    try {
-      const response = await fetch("/api/pricing");
-      if (response.ok) {
-        const data = await response.json();
-        setCurrentPricing(data);
+    let cancelled = false;
+    async function loadPricing() {
+      try {
+        const response = await fetch("/api/pricing");
+        if (response.ok) {
+          const data = await response.json();
+          if (!cancelled) setCurrentPricing(data);
+        }
+      } catch (error) {
+        console.error("Failed to load pricing:", error);
+      } finally {
+        if (!cancelled) setLoading(false);
       }
-    } catch (error) {
-      console.error("Failed to load pricing:", error);
-    } finally {
-      setLoading(false);
     }
-  };
+
+    loadPricing();
+    return () => { cancelled = true; };
+  }, [revision]);
 
   const handlePricingUpdated = () => {
-    loadPricing();
+    setLoading(true);
+    setRevision((prev) => prev + 1);
   };
 
   // Count total models with pricing

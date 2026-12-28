@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+const originalDataDir = process.env.DATA_DIR;
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "9r-perf-6201-"));
 process.env.DATA_DIR = dataDir;
 const catalogFile = path.join(dataDir, "model-catalog.json");
@@ -27,6 +28,7 @@ const disabledDb = vi.hoisted(() => ({
   getDisabledModels: vi.fn(async () => ({})),
 }));
 
+vi.mock("@/lib/db/repos/connectionsRepo.js", () => ({ readProviderCatalogs: async () => new Map() }));
 vi.mock("@/lib/localDb", () => db);
 vi.mock("@/lib/disabledModelsDb", () => disabledDb);
 
@@ -45,6 +47,8 @@ const { buildModelsList, resetOpencodeModelsCache } = await import(
 
 afterAll(() => {
   fs.rmSync(dataDir, { recursive: true, force: true });
+  if (originalDataDir === undefined) delete process.env.DATA_DIR;
+  else process.env.DATA_DIR = originalDataDir;
 });
 
 describe("issue #6201: /v1/models hot-path and opencode caching", () => {
@@ -54,9 +58,9 @@ describe("issue #6201: /v1/models hot-path and opencode caching", () => {
     db.getProviderConnections.mockResolvedValue([
       {
         id: 1,
-        provider: "claude",
+        provider: "groq",
         isActive: true,
-        providerSpecificData: { enabledModels: ["claude-haiku-5-5"] },
+        providerSpecificData: { enabledModels: ["llama-3.3-70b-versatile"] },
       },
     ]);
     disabledDb.getDisabledModels.mockResolvedValue({});
@@ -132,7 +136,7 @@ describe("issue #6201: /v1/models hot-path and opencode caching", () => {
       const models = await buildModelsList(["llm"]);
       expect(fetchMock).not.toHaveBeenCalled();
       expect(models.some((m) => m.owned_by === "opencode" || m.owned_by === "oc")).toBe(false);
-      expect(models.some((m) => m.id.endsWith("/claude-haiku-5-5"))).toBe(true);
+      expect(models.map((m) => m.id)).toContain("groq/llama-3.3-70b-versatile");
     } finally {
       globalThis.fetch = prevFetch;
     }

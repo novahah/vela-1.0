@@ -17,6 +17,7 @@ import {
   buildKiroAdditionalModelRequestFieldsForModel,
   usesKiroNativeGptEffort
 } from "../../config/kiroConstants.js";
+import { DEFAULT_MIN_TOKENS } from "../../config/runtimeConfig.js";
 import { parseDataUri } from "../concerns/image.js";
 import { DEFAULT_IMAGE_MIME } from "../schema/index.js";
 import { ROLE, OPENAI_BLOCK, CLAUDE_BLOCK } from "../schema/index.js";
@@ -116,13 +117,13 @@ function convertMessages(messages, model) {
           if (c.type === OPENAI_BLOCK.TEXT || c.text) {
             textParts.push(c.text || "");
           } else if (c.type === OPENAI_BLOCK.IMAGE_URL) {
-            // OpenAI format: image_url.url with data URI
-            const url = c.image_url?.url || "";
+            // The bridge accepts both a URL string and { url, detail }.
+            const url = typeof c.image_url === "string" ? c.image_url : c.image_url?.url;
             const parsed = parseDataUri(url);
             if (parsed) {
               const format = parsed.mimeType.split("/")[1] || parsed.mimeType;
               pendingImages.push({ format, source: { bytes: parsed.base64 } });
-            } else if (url.startsWith("http://") || url.startsWith("https://")) {
+            } else if (typeof url === "string" && /^https?:\/\//i.test(url)) {
               // Kiro only supports base64 — fallback to URL text
               textParts.push(`[Image: ${url}]`);
             }
@@ -308,7 +309,8 @@ function convertMessages(messages, model) {
 export function openaiToKiroRequest(model, body, stream, credentials) {
   const messages = body.messages || [];
   const tools = body.tools || [];
-  const maxTokens = 32000;
+  const maxTokens = [body.max_completion_tokens, body.max_tokens, body.max_output_tokens]
+    .find(value => Number.isSafeInteger(value) && value > 0) ?? DEFAULT_MIN_TOKENS;
   const temperature = body.temperature;
   const topP = body.top_p;
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect } from "react";
 import {
   AreaChart,
   Area,
@@ -66,29 +66,39 @@ export default function PxpipeClient() {
   const [windowId, setWindowId] = useState("last7d");
   const [loading, setLoading] = useState(true);
 
-  const refresh = useCallback(async () => {
-    setLoading(true);
-    try {
-      const [statusRes, statsRes, logsRes] = await Promise.all([
-        fetch("/api/pxpipe/status", { headers: { "Cache-Control": "no-store" } }),
-        fetch("/api/pxpipe/stats"),
-        fetch("/api/pxpipe/logs?limit=50"),
-      ]);
-      setStatus(await statusRes.json());
-      setStats(await statsRes.json());
-      setLogs(await logsRes.json());
-      const healthRes = await fetch("/api/pxpipe/health", { method: "POST" });
-      setHealth(await healthRes.json());
-    } catch {
-      /* sections render placeholders */
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
   useEffect(() => {
+    if (!loading) return;
+    let cancelled = false;
+
+    async function refresh() {
+      try {
+        const [statusRes, statsRes, logsRes] = await Promise.all([
+          fetch("/api/pxpipe/status", { headers: { "Cache-Control": "no-store" } }),
+          fetch("/api/pxpipe/stats"),
+          fetch("/api/pxpipe/logs?limit=50"),
+        ]);
+        const status = await statusRes.json();
+        if (cancelled) return;
+        setStatus(status);
+        const stats = await statsRes.json();
+        if (cancelled) return;
+        setStats(stats);
+        const logs = await logsRes.json();
+        if (cancelled) return;
+        setLogs(logs);
+        const healthRes = await fetch("/api/pxpipe/health", { method: "POST" });
+        const health = await healthRes.json();
+        if (!cancelled) setHealth(health);
+      } catch {
+        /* sections render placeholders */
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    }
+
     refresh();
-  }, [refresh]);
+    return () => { cancelled = true; };
+  }, [loading]);
 
   const w = stats?.windows?.[windowId];
   const statusLabel = !status
@@ -112,7 +122,7 @@ export default function PxpipeClient() {
           <a href="/dashboard/token-saver" className="text-xs text-primary underline hover:opacity-80">
             Token Saver settings
           </a>
-          <Button size="sm" variant="ghost" onClick={refresh} disabled={loading}>
+          <Button size="sm" variant="ghost" onClick={() => setLoading(true)} disabled={loading}>
             {loading ? "Refreshing…" : "Refresh"}
           </Button>
         </div>

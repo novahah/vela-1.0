@@ -54,7 +54,15 @@ export function filterToOpenAIFormat(body, opts = {}) {
         filteredContent.push({ type: OPENAI_BLOCK.TEXT, text: "" });
       }
       
-      return { ...msg, content: filteredContent };
+      // Flatten plain text turns only for final OpenAI-target requests from chat
+      // clients; preserve block boundaries for intermediate bridges, Antigravity
+      // and cache-aware targets.
+      const flatten = (!opts.targetFormat || (opts.targetFormat === "openai"
+          && (!opts.sourceFormat || opts.sourceFormat === "openai" || opts.sourceFormat === "claude")))
+        && !keepCache && filteredContent.length > 1 && filteredContent.every(block => (
+          block.type === OPENAI_BLOCK.TEXT && typeof block.text === "string" && Object.keys(block).length === 2
+        ));
+      return { ...msg, content: flatten ? filteredContent.map(block => block.text).join("\n") : filteredContent };
     }
     
     return msg;

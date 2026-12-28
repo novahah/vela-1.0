@@ -14,7 +14,7 @@ import { getCapabilitiesForModel } from "../../providers/capabilities.js";
 const CLAUDE_OAUTH_TOOL_PREFIX = "";
 
 // Convert OpenAI request to Claude format
-export function openaiToClaudeRequest(model, body, stream) {
+export function openaiToClaudeRequest(model, body, stream, credentials, opts = {}) {
   // Tool name mapping for Claude OAuth (capitalizedName → originalName)
   const toolNameMap = new Map();
   // Cap max_tokens at the model's real output ceiling (e.g. Opus 4.8 = 128000),
@@ -64,7 +64,12 @@ export function openaiToClaudeRequest(model, body, stream) {
 
     for (const msg of nonSystemMessages) {
       const newRole = (msg.role === ROLE.USER || msg.role === ROLE.TOOL) ? ROLE.USER : ROLE.ASSISTANT;
-      const blocks = getContentBlocksFromMessage(msg, toolNameMap);
+      const blocks = getContentBlocksFromMessage(msg, opts.allowUnsignedThinking);
+      // Claude has no audio content block. Do not send an empty request or
+      // substitute a continuation prompt when audio is the entire user turn.
+      if (opts.targetFormat === FORMATS.CLAUDE && msg.role === ROLE.USER && Array.isArray(msg.content)
+          && msg.content.some(p => p.type === OPENAI_BLOCK.INPUT_AUDIO || p.type === OPENAI_BLOCK.AUDIO_URL)
+          && !blocks.some(b => b.type !== CLAUDE_BLOCK.TEXT || b.text.trim())) return null;
       const hasToolUse = blocks.some(b => b.type === CLAUDE_BLOCK.TOOL_USE);
       const hasToolResult = blocks.some(b => b.type === CLAUDE_BLOCK.TOOL_RESULT);
 
@@ -133,18 +138,13 @@ Respond ONLY with the JSON object, no other text.`);
     }
   }
 
-  // System with Claude Code prompt and cache_control
-  const claudeCodePrompt = { type: CLAUDE_BLOCK.TEXT, text: CLAUDE_SYSTEM_PROMPT };
-
-  if (systemParts.length > 0) {
-    const systemText = systemParts.join("\n");
-    result.system = [
-      claudeCodePrompt,
-      { type: CLAUDE_BLOCK.TEXT, text: systemText, cache_control: { type: "ephemeral", ttl: "1h" } }
-    ];
-  } else {
-    result.system = [claudeCodePrompt];
+  // A custom Messages endpoint is not the Claude Code client. Forward its
+  // caller's instructions without adding an unrelated client identity.
+  const system = opts.compatibleClaude ? [] : [{ type: CLAUDE_BLOCK.TEXT, text: CLAUDE_SYSTEM_PROMPT }];
+  if (systemParts.length) {
+    system.push({ type: CLAUDE_BLOCK.TEXT, text: systemParts.join("\n"), cache_control: { type: "ephemeral", ttl: "1h" } });
   }
+  if (system.length) result.system = system;
 
   // Tools - convert from OpenAI format to Claude format with prefix for OAuth
   if (body.tools && Array.isArray(body.tools)) {
@@ -209,9 +209,10 @@ function convertToolResultContent(content) {
 
   const parts = [];
   for (const part of content) {
+    if (!part) continue;
     if (part.type === OPENAI_BLOCK.TEXT && part.text) {
       parts.push({ type: CLAUDE_BLOCK.TEXT, text: part.text });
-    } else if (part.type === OPENAI_BLOCK.IMAGE_URL && part.image_url && part.image_url.url) {
+    } else if (part.type === OPENAI_BLOCK.IMAGE_URL && typeof part.image_url?.url === "string") {
       const url = part.image_url.url;
       const parsed = parseDataUri(url);
       if (parsed) {
@@ -224,11 +225,13 @@ function convertToolResultContent(content) {
       }
     } else if (part.type === CLAUDE_BLOCK.IMAGE && part.source) {
       parts.push({ type: CLAUDE_BLOCK.IMAGE, source: part.source });
+    } else if (part.type === CLAUDE_BLOCK.DOCUMENT || part.type === CLAUDE_BLOCK.TOOL_REFERENCE) {
+      parts.push(part);
     }
   }
 
-  // Nothing convertible: keep the original payload rather than sending an empty result.
-  return parts.length > 0 ? parts : content;
+  // Unsupported OpenAI parts (such as input_audio) aren't Claude blocks.
+  return parts.length > 0 ? parts : "";
 }
 
 // Zed's Anthropic wire types (and other strict serde parsers) require `is_error`
@@ -245,17 +248,17 @@ function buildToolResultBlock(toolUseId, content, source) {
   return {
     type: CLAUDE_BLOCK.TOOL_RESULT,
     tool_use_id: toolUseId,
-    content,
+    content: convertToolResultContent(content),
     is_error: resolveToolResultIsError(source),
   };
 }
 
 // Get content blocks from single message
-function getContentBlocksFromMessage(msg, toolNameMap = new Map()) {
+function getContentBlocksFromMessage(msg, allowUnsignedThinking = false) {
   const blocks = [];
 
   if (msg.role === ROLE.TOOL) {
-    blocks.push(buildToolResultBlock(msg.tool_call_id, convertToolResultContent(msg.content), msg));
+    blocks.push(buildToolResultBlock(msg.tool_call_id, msg.content, msg));
   } else if (msg.role === ROLE.USER) {
     if (typeof msg.content === "string") {
       if (msg.content) {
@@ -267,7 +270,7 @@ function getContentBlocksFromMessage(msg, toolNameMap = new Map()) {
           blocks.push({ type: CLAUDE_BLOCK.TEXT, text: part.text });
         } else if (part.type === CLAUDE_BLOCK.TOOL_RESULT) {
           blocks.push(buildToolResultBlock(part.tool_use_id, part.content, part));
-        } else if (part.type === OPENAI_BLOCK.IMAGE_URL) {
+        } else if (part.type === OPENAI_BLOCK.IMAGE_URL && typeof part.image_url?.url === "string") {
           const url = part.image_url.url;
           const parsed = parseDataUri(url);
           if (parsed) {
@@ -304,10 +307,10 @@ function getContentBlocksFromMessage(msg, toolNameMap = new Map()) {
         } else if (part.type === CLAUDE_BLOCK.TOOL_USE) {
           // Tool name already has prefix from tool declarations, keep as-is
           blocks.push({ type: CLAUDE_BLOCK.TOOL_USE, id: part.id, name: part.name, input: part.input });
-        } else if (part.type === CLAUDE_BLOCK.THINKING) {
-          // Include thinking block but strip cache_control (not allowed on thinking blocks)
-          const { cache_control, ...thinkingBlock } = part;
-          blocks.push(thinkingBlock);
+        } else if (part.type === CLAUDE_BLOCK.THINKING && allowUnsignedThinking
+            && typeof part.thinking === "string" && part.thinking.trim() && !part.signature) {
+          // Never forward opaque extensions on a hybrid OpenAI content block.
+          blocks.push({ type: CLAUDE_BLOCK.THINKING, thinking: part.thinking });
         }
       }
     } else if (msg.content) {
@@ -331,6 +334,11 @@ function getContentBlocksFromMessage(msg, toolNameMap = new Map()) {
         }
       }
     }
+
+    if (allowUnsignedThinking && blocks.length && typeof msg.reasoning_content === "string"
+        && msg.reasoning_content.trim() && !blocks.some(b => b.type === CLAUDE_BLOCK.THINKING)) {
+      blocks.unshift({ type: CLAUDE_BLOCK.THINKING, thinking: msg.reasoning_content });
+    }
   }
 
   return blocks;
@@ -348,7 +356,8 @@ function convertOpenAIToolChoice(choice) {
   // OpenAI string forms: "auto" | "none" | "required"
   if (typeof choice === "string") {
     if (choice === "required") return { type: "any" };
-    return { type: "auto" }; // "auto", "none", or anything unexpected
+    if (choice === "none") return { type: "none" };
+    return { type: "auto" };
   }
 
   if (typeof choice === "object") {

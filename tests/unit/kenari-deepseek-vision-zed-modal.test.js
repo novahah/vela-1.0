@@ -11,7 +11,8 @@
  * #4244 — Zed missing from SelectModelModal LIVE_CATALOG_PROVIDERS
  *   The hardcoded list ["cursor","cline","clinepass"] omitted "zed", so the
  *   Zed provider card was never fetched and never shown in the Combo picker.
- *   Fix: add "zed" to the list (and wire up the corresponding state/hook/ternary).
+ *   The picker now uses one batched catalog. A provider can support live
+ *   catalogs without being offered in Vela's default free model list.
  */
 
 import { describe, it, expect, beforeAll } from "vitest";
@@ -48,7 +49,7 @@ describe("deepseek-v4-1-flash capabilities (#4293)", () => {
 // directly — this is reliable and does not require a full React setup.
 
 import fs from "fs";
-import { LIVE_CATALOG_PROVIDERS } from "@/shared/utils/selectableModels.js";
+import { activeCatalogProviders, buildModelGroups, LIVE_CATALOG_PROVIDERS } from "@/shared/utils/selectableModels.js";
 
 // #4244 added zed to the picker's live-catalog list. That list now lives in
 // selectableModels so the Combo picker, the CLI-tool cards and
@@ -76,8 +77,22 @@ describe("LIVE_CATALOG_PROVIDERS includes zed (#4244)", () => {
     expect(src).not.toMatch(/const LIVE_CATALOG_PROVIDERS\s*=\s*\[/);
   });
 
-  it("zedModels hook call is present in the file", () => {
-    expect(src).toContain("zedModels");
-    expect(src).toContain("zedConnectionIds");
+  it("uses the shared live catalog for active Zed connections and filters discovery separately", () => {
+    expect(src).toContain("setLiveModelsByProvider(data.liveModels || {})");
+    expect(src).toContain("LIVE_CATALOG_PROVIDERS.includes(providerId) && liveModelsByProvider[providerId]");
+    expect(src).toContain("velaCatalogModels(providerId, live?.length ? live : getModelsByProviderId(providerId))");
+
+    const connections = [{ provider: "zed", isActive: true }, { provider: "cline", isActive: true }];
+    expect(activeCatalogProviders(connections)).toEqual(new Set(["zed", "cline"]));
+    expect(activeCatalogProviders([{ provider: "zed", isActive: false }])).not.toContain("zed");
+    const groups = buildModelGroups({
+      connections,
+      liveModels: {
+        zed: [{ id: "zed-live", name: "Zed Live" }],
+        cline: [{ id: "cline-free/live", name: "Cline Live" }],
+      },
+    });
+    expect(groups.zed).toBeUndefined();
+    expect(groups.cline.models).toMatchObject([{ value: "cl/cline-free/live", name: "Cline Live" }]);
   });
 });

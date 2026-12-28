@@ -25,11 +25,14 @@ export default function McpMarketplaceModal({ isOpen, onClose, onAdd, addedNames
       .then((r) => r.json())
       .then((d) => {
         if (d.error) setError(d.error);
-        else setServers(d.servers || []);
+        else {
+          setError(null);
+          setServers(d.servers || []);
+        }
       })
       .catch((e) => setError(e.message))
       .finally(() => setLoading(false));
-  }, [isOpen]);
+  }, [isOpen, servers.length]);
 
   const addedSet = useMemo(() => new Set(addedNames), [addedNames]);
 

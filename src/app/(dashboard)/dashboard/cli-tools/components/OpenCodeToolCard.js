@@ -1,6 +1,7 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
+import { useState } from "react";
+import { useApiKey, useModelAliases, useToolField, useToolStatus } from "./useToolCard";
 import { Card, Button, ModelSelectModal, ManualConfigModal } from "@/shared/components";
 import Image from "next/image";
 import BaseUrlSelect from "./BaseUrlSelect";
@@ -9,69 +10,23 @@ import ApiKeySelect from "./ApiKeySelect";
 import { matchKnownEndpoint } from "./cliEndpointMatch";
 
 export default function OpenCodeToolCard({ tool, isExpanded, onToggle, baseUrl, apiKeys, activeProviders, requireApiKey, initialStatus, tunnelEnabled, tunnelPublicUrl, tailscaleEnabled, tailscaleUrl }) {
-  const [status, setStatus] = useState(initialStatus || null);
-  const [checking, setChecking] = useState(false);
+  const [status, checking, checkStatus] = useToolStatus(isExpanded, initialStatus, "/api/cli-tools/opencode-settings");
   const [applying, setApplying] = useState(false);
   const [restoring, setRestoring] = useState(false);
   const [message, setMessage] = useState(null);
   const [showInstallGuide, setShowInstallGuide] = useState(false);
-  const [selectedApiKey, setSelectedApiKey] = useState("");
-  const [selectedModel, setSelectedModel] = useState("");
-  const [subagentModel, setSubagentModel] = useState("");
+  const [selectedApiKey, setSelectedApiKey] = useApiKey(apiKeys);
+  const explorerModel = status?.config?.agent?.explorer?.model;
+  const [subagentModel, setSubagentModel] = useToolField(explorerModel?.startsWith("vela/") ? explorerModel.slice(5) : "");
   const [modalOpen, setModalOpen] = useState(false);
   const [subagentModalOpen, setSubagentModalOpen] = useState(false);
-  const [modelAliases, setModelAliases] = useState({});
+  const modelAliases = useModelAliases(isExpanded);
   const [showManualConfigModal, setShowManualConfigModal] = useState(false);
   const [customBaseUrl, setCustomBaseUrl] = useState("");
-  const [selectedModels, setSelectedModels] = useState([]);
-  const [activeModel, setActiveModel] = useState("");
-  const selectedModelsRef = useRef([]);
-
-  useEffect(() => {
-    selectedModelsRef.current = selectedModels;
-  }, [selectedModels]);
-
-  useEffect(() => {
-    if (apiKeys?.length > 0 && !selectedApiKey) {
-      setSelectedApiKey(apiKeys[0].key);
-    }
-  }, [apiKeys, selectedApiKey]);
-
-  useEffect(() => {
-    if (initialStatus) setStatus(initialStatus);
-  }, [initialStatus]);
-
-  useEffect(() => {
-    if (isExpanded) {
-      if (!status) checkStatus();
-      fetchModelAliases();
-    }
-  }, [isExpanded]);
-
-  // Sync models from existing config
-  useEffect(() => {
-    if (status?.opencode?.models) {
-      setSelectedModels(status.opencode.models);
-    }
-    if (status?.opencode?.activeModel) {
-      setActiveModel(status.opencode.activeModel);
-    }
-
-    // Parse subagent settings from agent.explorer if exists
-    if (status?.config?.agent?.explorer?.model?.startsWith("vela/")) {
-      setSubagentModel(status.config.agent.explorer.model.replace("vela/", ""));
-    }
-  }, [status]);
-
-  const fetchModelAliases = async () => {
-    try {
-      const res = await fetch("/api/models/alias");
-      const data = await res.json();
-      if (res.ok) setModelAliases(data.aliases || {});
-    } catch (error) {
-      console.log("Error fetching model aliases:", error);
-    }
-  };
+  const [{ models: selectedModels, activeModel }, setSelection] = useToolField({
+    models: status?.opencode?.models || [],
+    activeModel: status?.opencode?.activeModel || "",
+  });
 
   const saveModels = async (models) => {
     try {
@@ -113,19 +68,6 @@ export default function OpenCodeToolCard({ tool, isExpanded, onToggle, baseUrl, 
   };
 
   const getDisplayUrl = () => customBaseUrl || `${baseUrl}/v1`;
-
-  const checkStatus = async () => {
-    setChecking(true);
-    try {
-      const res = await fetch("/api/cli-tools/opencode-settings");
-      const data = await res.json();
-      setStatus(data);
-    } catch (error) {
-      setStatus({ installed: false, error: error.message });
-    } finally {
-      setChecking(false);
-    }
-  };
 
   const handleApply = async () => {
     setApplying(true);
@@ -170,10 +112,8 @@ export default function OpenCodeToolCard({ tool, isExpanded, onToggle, baseUrl, 
       const data = await res.json();
       if (res.ok) {
         setMessage({ type: "success", text: "Settings reset successfully!" });
-        setSelectedModel("");
         setSubagentModel("");
-        setSelectedModels([]);
-        setActiveModel("");
+        setSelection({ models: [], activeModel: "" });
         checkStatus();
       } else {
         setMessage({ type: "error", text: data.error || "Failed to reset settings" });
@@ -345,14 +285,14 @@ export default function OpenCodeToolCard({ tool, isExpanded, onToggle, baseUrl, 
                                     body: JSON.stringify({ clearActiveModel: true }),
                                   });
                                   if (res.ok) {
-                                    setActiveModel("");
+                                    setSelection((prev) => prev.activeModel === model ? { ...prev, activeModel: "" } : prev);
                                     checkStatus();
                                   }
                                 } catch (error) {
                                   console.log("Error clearing active model:", error);
                                 }
                               } else {
-                                setActiveModel(model);
+                                setSelection((prev) => ({ ...prev, activeModel: model }));
                               }
                             }}
                             className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs cursor-pointer transition-colors ${
@@ -370,11 +310,10 @@ export default function OpenCodeToolCard({ tool, isExpanded, onToggle, baseUrl, 
                                 try {
                                   const res = await fetch(`/api/cli-tools/opencode-settings?model=${encodeURIComponent(model)}`, { method: "DELETE" });
                                   if (res.ok) {
-                                    const newModels = selectedModels.filter((m) => m !== model);
-                                    setSelectedModels(newModels);
-                                    if (activeModel === model) {
-                                      setActiveModel("");
-                                    }
+                                    setSelection((prev) => ({
+                                      models: prev.models.filter((item) => item !== model),
+                                      activeModel: prev.activeModel === model ? "" : prev.activeModel,
+                                    }));
                                     checkStatus();
                                   }
                                 } catch (error) {
@@ -412,7 +351,7 @@ export default function OpenCodeToolCard({ tool, isExpanded, onToggle, baseUrl, 
                     type="text"
                     value={subagentModel}
                     onChange={(e) => setSubagentModel(e.target.value)}
-                    placeholder={selectedModel || "provider/model-id (defaults to main model)"}
+                    placeholder="provider/model-id (defaults to main model)"
                     className="h-9 w-full min-w-0 rounded-full px-3 text-xs text-text-main lg-inset focus:outline-none focus:ring-2 focus:ring-brand-500/25"
                   />
                   <button
@@ -462,21 +401,16 @@ export default function OpenCodeToolCard({ tool, isExpanded, onToggle, baseUrl, 
           isOpen={modalOpen}
           onClose={() => {
             setModalOpen(false);
-            saveModels(selectedModelsRef.current);
+            saveModels(selectedModels);
           }}
-          onSelect={(model) => {
-            if (!selectedModels.includes(model.value)) {
-              setSelectedModels([...selectedModels, model.value]);
-              if (!activeModel) setActiveModel(model.value);
-            }
-          }}
-          onDeselect={(model) => {
-            const remaining = selectedModels.filter(m => m !== model.value);
-            setSelectedModels(remaining);
-            if (activeModel === model.value) {
-              setActiveModel(remaining[0] || "");
-            }
-          }}
+          onSelect={({ value }) => setSelection((prev) => {
+            if (prev.models.includes(value)) return prev;
+            return { models: [...prev.models, value], activeModel: prev.activeModel || value };
+          })}
+          onDeselect={({ value }) => setSelection((prev) => {
+            const models = prev.models.filter((item) => item !== value);
+            return { models, activeModel: prev.activeModel === value ? models[0] || "" : prev.activeModel };
+          })}
           selectedModel={null}
           activeProviders={activeProviders}
           modelAliases={modelAliases}

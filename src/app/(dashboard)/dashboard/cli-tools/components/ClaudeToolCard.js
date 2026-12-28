@@ -1,6 +1,7 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
+import { useState } from "react";
+import { useApiKey, useExpandedResource, useModelAliases, useToolField, useToolStatus } from "./useToolCard";
 import { Card, Button, ModelSelectModal, ManualConfigModal, Tooltip } from "@/shared/components";
 import Image from "next/image";
 import BaseUrlSelect from "./BaseUrlSelect";
@@ -32,7 +33,7 @@ export default function ClaudeToolCard({
   isExpanded,
   onToggle,
   activeProviders,
-  modelMappings,
+  modelMappings: edits,
   onModelMappingChange,
   baseUrl,
   hasActiveProviders,
@@ -44,23 +45,33 @@ export default function ClaudeToolCard({
   tailscaleEnabled,
   tailscaleUrl,
 }) {
-  const [claudeStatus, setClaudeStatus] = useState(initialStatus || null);
-  const [checkingClaude, setCheckingClaude] = useState(false);
+  const [claudeStatus, checkingClaude, checkClaudeStatus] = useToolStatus(isExpanded, initialStatus, "/api/cli-tools/claude-settings");
   const [applying, setApplying] = useState(false);
   const [restoring, setRestoring] = useState(false);
   const [message, setMessage] = useState(null);
   const [showInstallGuide, setShowInstallGuide] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
   const [currentEditingAlias, setCurrentEditingAlias] = useState(null);
-  const [selectedApiKey, setSelectedApiKey] = useState("");
-  const [modelAliases, setModelAliases] = useState({});
+  const env = claudeStatus?.settings?.env || {};
+  const [selectedApiKey, setSelectedApiKey] = useApiKey(apiKeys, env.ANTHROPIC_AUTH_TOKEN);
+  const modelAliases = useModelAliases(isExpanded);
   const [showManualConfigModal, setShowManualConfigModal] = useState(false);
   const [customBaseUrl, setCustomBaseUrl] = useState("");
-  const [ccFilterNaming, setCcFilterNaming] = useState(false);
-  const [exaMcpEnabled, setExaMcpEnabled] = useState(false);
-  const [autoCompactWindow, setAutoCompactWindow] = useState("");
-  const [oneMContext, setOneMContext] = useState(false);
-  const hasInitializedModels = useRef(false);
+  const [settings] = useExpandedResource(true, "/api/settings");
+  const [ccFilterNaming, setCcFilterNaming] = useToolField(!!settings?.ccFilterNaming);
+  const [exaMcpEnabled, setExaMcpEnabled] = useToolField(!!claudeStatus?.exaMcpEnabled);
+  const [autoCompactWindow, setAutoCompactWindow] = useToolField(env.CLAUDE_CODE_AUTO_COMPACT_WINDOW || "");
+  const [oneMContext, setOneMContext] = useToolField(
+    tool.defaultModels.some((model) => env[model.envKey]?.endsWith("[1m]"))
+  );
+
+  // Keep file values (including context markers) until the user edits an alias.
+  const modelMappings = { [COMPACT_MODEL.alias]: claudeStatus?.compactModel || "", ...edits };
+  for (const model of tool.defaultModels) {
+    if (model.envKey && modelMappings[model.alias] == null) {
+      modelMappings[model.alias] = env[model.envKey] || model.defaultValue || "";
+    }
+  }
 
   // Claude Code only string-matches the marker against the model name, so it
   // applies to any id — the user decides which models are worth declaring as 1M.
@@ -92,43 +103,6 @@ export default function ClaudeToolCard({
 
   const configStatus = getConfigStatus();
 
-  useEffect(() => {
-    if (apiKeys?.length > 0 && !selectedApiKey) {
-      setSelectedApiKey(apiKeys[0].key);
-    }
-  }, [apiKeys, selectedApiKey]);
-
-  useEffect(() => {
-    if (initialStatus) {
-      setClaudeStatus(initialStatus);
-      setExaMcpEnabled(!!initialStatus.exaMcpEnabled);
-    }
-  }, [initialStatus]);
-
-  useEffect(() => {
-    const v = claudeStatus?.settings?.env?.CLAUDE_CODE_AUTO_COMPACT_WINDOW;
-    setAutoCompactWindow(v || "");
-  }, [claudeStatus?.settings?.env?.CLAUDE_CODE_AUTO_COMPACT_WINDOW]);
-
-  useEffect(() => {
-    const env = claudeStatus?.settings?.env;
-    if (!env) return;
-    setOneMContext(tool.defaultModels.some((model) => env[model.envKey]?.endsWith("[1m]")));
-  }, [claudeStatus?.settings?.env, tool.defaultModels]);
-
-  useEffect(() => {
-    if (isExpanded) {
-      if (!claudeStatus) checkClaudeStatus();
-      fetchModelAliases();
-    }
-  }, [isExpanded]);
-
-  useEffect(() => {
-    fetch("/api/settings").then(r => r.json()).then(data => {
-      setCcFilterNaming(!!data.ccFilterNaming);
-    }).catch(() => {});
-  }, []);
-
   const handleCcFilterNamingToggle = async (e) => {
     const value = e.target.checked;
     setCcFilterNaming(value);
@@ -137,55 +111,6 @@ export default function ClaudeToolCard({
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ ccFilterNaming: value }),
     }).catch(() => {});
-  };
-
-  const fetchModelAliases = async () => {
-    try {
-      const res = await fetch("/api/models/alias");
-      const data = await res.json();
-      if (res.ok) setModelAliases(data.aliases || {});
-    } catch (error) {
-      console.log("Error fetching model aliases:", error);
-    }
-  };
-
-  useEffect(() => {
-    if (claudeStatus?.installed && !hasInitializedModels.current) {
-      hasInitializedModels.current = true;
-      const env = claudeStatus.settings?.env || {};
-
-      tool.defaultModels.forEach((model) => {
-        if (model.envKey) {
-          // Kept verbatim (marker included) so the input matches what is on disk;
-          // withContextMarker strips before appending, so re-applying cannot double it.
-          const value = env[model.envKey] || model.defaultValue || "";
-          // Only sync initial values from file once
-          if (value) {
-            onModelMappingChange(model.alias, value);
-          }
-        }
-      });
-      onModelMappingChange(COMPACT_MODEL.alias, claudeStatus.compactModel || "");
-      // Restore key from settings.json; ApiKeySelect matches it against saved presets
-      const tokenFromFile = env.ANTHROPIC_AUTH_TOKEN;
-      if (tokenFromFile) {
-        setSelectedApiKey(tokenFromFile);
-      }
-    }
-  }, [claudeStatus, apiKeys, tool.defaultModels, onModelMappingChange]);
-
-  const checkClaudeStatus = async () => {
-    setCheckingClaude(true);
-    try {
-      const res = await fetch("/api/cli-tools/claude-settings");
-      const data = await res.json();
-      setClaudeStatus(data);
-      setExaMcpEnabled(!!data.exaMcpEnabled);
-    } catch (error) {
-      setClaudeStatus({ installed: false, error: error.message });
-    } finally {
-      setCheckingClaude(false);
-    }
   };
 
   const getEffectiveBaseUrl = () => {
@@ -230,7 +155,7 @@ export default function ClaudeToolCard({
         rememberEndpoint(getEffectiveBaseUrl(), { tunnelPublicUrl, tailscaleUrl });
         const restart = compactModel !== (claudeStatus?.compactModel || "");
         setMessage({ type: "success", text: restart ? "Settings applied. Restart Claude Code for the Compact Model change." : "Settings applied successfully!" });
-        await checkClaudeStatus();
+        checkClaudeStatus();
       } else {
         setMessage({ type: "error", text: data.error || "Failed to apply settings" });
       }
@@ -251,7 +176,7 @@ export default function ClaudeToolCard({
         setMessage({ type: "success", text: "Settings reset successfully!" });
         tool.defaultModels.forEach((model) => onModelMappingChange(model.alias, model.defaultValue || ""));
         onModelMappingChange(COMPACT_MODEL.alias, "");
-        await checkClaudeStatus();
+        checkClaudeStatus();
         setSelectedApiKey("");
         setExaMcpEnabled(false);
         setAutoCompactWindow("");

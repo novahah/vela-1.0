@@ -1,9 +1,10 @@
 // src/app/(dashboard)/dashboard/quota/Web2ApiQuotaSection.js — reusable quota section for Claude Web & ChatGPT Web (Go).
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import Link from "next/link";
 import { Card, Badge, Button } from "@/shared/components";
+import useProviderResource from "../providers/useProviderResource";
 import QuotaProgressBar from "../usage/components/ProviderLimits/QuotaProgressBar";
 
 const WINDOW_LABELS = {
@@ -15,30 +16,25 @@ const WINDOW_LABELS = {
   daily_images: "Ảnh hôm nay",
 };
 
-export default function Web2ApiQuotaSection({ endpoint, title, manageHref = "/dashboard/providers", loginHint }) {
-  const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
+export default function Web2ApiQuotaSection(props) {
+  return <QuotaSection key={props.endpoint} {...props} />;
+}
 
-  const load = useCallback(async (isRefresh = false) => {
-    if (isRefresh) setRefreshing(true);
-    else setLoading(true);
+function QuotaSection({ endpoint, title, manageHref = "/dashboard/providers", loginHint }) {
+  const [data, setData] = useState(null);
+
+  const readQuota = useCallback(async (isRefresh) => {
     try {
       const res = await fetch(endpoint, isRefresh
         ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "refresh" }), cache: "no-store" }
         : { cache: "no-store" });
-      setData(await res.json());
+      return await res.json();
     } catch {
-      setData({ healthy: false, error: `Không tải được hạn mức ${title}` });
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
+      return { healthy: false, error: `Không tải được hạn mức ${title}` };
     }
   }, [endpoint, title]);
 
-  useEffect(() => {
-    load(false);
-  }, [load]);
+  const { loading, refreshing, refresh } = useProviderResource(readQuota, setData);
 
   const accounts = Array.isArray(data?.accounts?.items) ? data.accounts.items : [];
   const healthy = Boolean(data?.healthy);
@@ -58,7 +54,7 @@ export default function Web2ApiQuotaSection({ endpoint, title, manageHref = "/da
           <Link href={manageHref} className="rounded-md border border-border px-2.5 py-1.5 text-xs hover:bg-black/[0.03] dark:hover:bg-white/[0.03]">
             Quản lý tài khoản
           </Link>
-          <Button size="sm" variant="secondary" icon="refresh" disabled={loading || refreshing} onClick={() => load(true)}>
+          <Button size="sm" variant="secondary" icon="refresh" disabled={loading || refreshing} onClick={refresh}>
             {refreshing ? "Đang tải..." : "Làm mới"}
           </Button>
         </div>

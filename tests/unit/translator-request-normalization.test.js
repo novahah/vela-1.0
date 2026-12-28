@@ -65,6 +65,19 @@ describe("request normalization", () => {
     expect(result.messages[0].content).toBe("a\nb");
   });
 
+  it("retains explicitly marked text boundaries and mixed image content", () => {
+    const marker = { type: "ephemeral" };
+    const plain = { type: "text", text: "a" };
+    const marked = { type: "text", text: "b", cache_control: marker };
+    const image = { type: "image_url", image_url: { url: "https://example.invalid/a.png" } };
+    const body = { messages: [
+      { role: "user", content: [plain, marked] },
+      { role: "user", content: [plain, image] },
+    ] };
+    expect(filterToOpenAIFormat(body, { preserveCacheControl: true }).messages.map(message => message.content))
+      .toEqual([[plain, marked], [plain, image]]);
+  });
+
   it("translateRequest keeps /v1/messages Claude->OpenAI text payloads string-safe", () => {
     const body = {
       model: "ollama/gpt-oss:120b",
@@ -171,7 +184,8 @@ describe("request normalization", () => {
       done: false,
     });
 
-    const parsed = parseSSELine(raw);
+    const parsed = parseSSELine(raw, FORMATS.OLLAMA);
+    expect(parseSSELine(raw)).toBeNull();
     expect(parsed).toEqual({
       model: "gpt-oss:120b",
       message: { role: "assistant", content: "hello" },
@@ -182,5 +196,7 @@ describe("request normalization", () => {
   it("parseSSELine still supports SSE data lines", () => {
     const parsed = parseSSELine('data: {"choices":[{"delta":{"content":"hi"}}]}');
     expect(parsed.choices[0].delta.content).toBe("hi");
+    expect(parseSSELine("dataX{}")).toBeNull();
+    expect(parseSSELine("data: [DONE]")).toEqual({ done: true });
   });
 });

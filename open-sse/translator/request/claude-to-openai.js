@@ -2,7 +2,7 @@ import { register } from "../index.js";
 import { FORMATS } from "../formats.js";
 import { adjustMaxTokens } from "../formats/maxTokens.js";
 import { encodeDataUri } from "../concerns/image.js";
-import { ROLE, OPENAI_BLOCK, CLAUDE_BLOCK } from "../schema/index.js";
+import { ROLE, OPENAI_BLOCK, CLAUDE_BLOCK, RESPONSES_ITEM } from "../schema/index.js";
 import { collapseTextParts, stripAnthropicBillingHeader } from "../concerns/message.js";
 
 // Convert Claude request to OpenAI format
@@ -77,6 +77,7 @@ export function claudeToOpenAIRequest(model, body, stream, credentials, opts = {
   // Local variant: scans contiguous tool replies + inserts "[No response received]"
   // (distinct from the global immediate-next check in concerns/toolCall, runs on the openai leg).
   fixMissingToolResponsesOpenAI(result.messages);
+  result.messages = moveAssistantImagesToUserTurns(result.messages, opts);
 
   // Tools
   if (body.tools && Array.isArray(body.tools)) {
@@ -146,6 +147,34 @@ function fixMissingToolResponsesOpenAI(messages) {
   }
 }
 
+// Only user messages accept images on the Chat/Responses bridge. Keep the
+// image and its provenance in a user turn after any pending tool replies.
+function moveAssistantImagesToUserTurns(messages, opts) {
+  const output = [];
+  let pendingImages;
+  for (const msg of messages) {
+    if (pendingImages && msg.role !== ROLE.TOOL) {
+      output.push({ role: ROLE.USER, content: pendingImages });
+      pendingImages = undefined;
+    }
+    if (msg.role !== ROLE.ASSISTANT || !Array.isArray(msg.content)
+        || !msg.content.some(part => part.type === OPENAI_BLOCK.IMAGE_URL)) {
+      output.push(msg);
+      continue;
+    }
+    const text = msg.content.filter(part => part.type !== OPENAI_BLOCK.IMAGE_URL);
+    if (text.length || msg.tool_calls?.length) {
+      output.push({ ...msg, content: text.length ? collapseTextParts(text, opts) : null });
+    }
+    pendingImages = [
+      { type: OPENAI_BLOCK.TEXT, text: "[Image from previous assistant turn]" },
+      ...msg.content.filter(part => part.type === OPENAI_BLOCK.IMAGE_URL),
+    ];
+  }
+  if (pendingImages) output.push({ role: ROLE.USER, content: pendingImages });
+  return output;
+}
+
 // Wrap mid-conversation system text so it ends as a user turn (avoids Anthropic prefill 400).
 // Uses <instructions> tags that Claude models treat as authoritative directives.
 function systemReminderText(content) {
@@ -157,6 +186,27 @@ function systemReminderText(content) {
   return `<instructions>\n${text}\n</instructions>`;
 }
 
+// Shared by user images and screenshots hoisted out of tool replies.
+function imagePart(source) {
+  let url;
+  if (source?.type === "base64" && typeof source.data === "string" && source.data
+      && typeof source.media_type === "string" && source.media_type.startsWith("image/")) {
+    url = encodeDataUri(source.media_type, source.data);
+  } else if (source?.type === "url" && typeof source.url === "string"
+      && /^https?:\/\//i.test(source.url) && URL.canParse(source.url)) {
+    url = source.url;
+  } else {
+    return null;
+  }
+  return { type: OPENAI_BLOCK.IMAGE_URL, image_url: { url } };
+}
+
+// Never stringify a reasoning block as fallback tool output.
+function isReasoningBlock(block) {
+  return block?.type === CLAUDE_BLOCK.THINKING || block?.type === CLAUDE_BLOCK.REDACTED_THINKING
+    || block?.type === RESPONSES_ITEM.REASONING;
+}
+
 // Convert single Claude message - returns single message or array of messages
 function convertClaudeMessage(msg, opts = {}) {
   // Some clients send content as a single block object; normalize to the
@@ -164,7 +214,7 @@ function convertClaudeMessage(msg, opts = {}) {
   // expects. Must run BEFORE the role branch: systemReminderText only reads
   // arrays and strings, so a bare-object system turn was dropped outright.
   if (msg.content && typeof msg.content === "object" && !Array.isArray(msg.content)) {
-    msg.content = [msg.content];
+    msg = { ...msg, content: [msg.content] };
   }
   // Mid-conversation system message -> user (per Anthropic placement rules)
   if (msg.role === ROLE.SYSTEM) {
@@ -193,16 +243,11 @@ function convertClaudeMessage(msg, opts = {}) {
           });
           break;
 
-        case CLAUDE_BLOCK.IMAGE:
-          if (block.source?.type === "base64") {
-            parts.push({
-              type: OPENAI_BLOCK.IMAGE_URL,
-              image_url: {
-                url: encodeDataUri(block.source.media_type, block.source.data)
-              }
-            });
-          }
+        case CLAUDE_BLOCK.IMAGE: {
+          const image = imagePart(block.source);
+          if (image) parts.push(image);
           break;
+        }
 
         case CLAUDE_BLOCK.TOOL_USE:
           toolCalls.push({
@@ -221,26 +266,32 @@ function convertClaudeMessage(msg, opts = {}) {
           if (typeof block.content === "string") {
             resultContent = block.content;
           } else if (Array.isArray(block.content)) {
+            const text = [];
+            const other = [];
             for (const c of block.content) {
-              if (c?.type === CLAUDE_BLOCK.IMAGE && c.source?.type === "base64") {
-                resultImages.push({
-                  type: OPENAI_BLOCK.IMAGE_URL,
-                  image_url: { url: encodeDataUri(c.source.media_type, c.source.data) }
-                });
+              if (c?.type === CLAUDE_BLOCK.IMAGE) {
+                const image = imagePart(c.source);
+                if (image) resultImages.push(image);
+              } else if (c?.type === CLAUDE_BLOCK.TEXT) {
+                text.push(c.text);
+              } else if (c && !isReasoningBlock(c)) {
+                other.push(c);
               }
             }
-            const textOnly = block.content.filter(c => c?.type === CLAUDE_BLOCK.TEXT);
-            resultContent = textOnly.map(c => c.text).join("\n")
-              || (resultImages.length ? "" : JSON.stringify(block.content));
-          } else if (block.content) {
+            resultContent = text.join("\n");
+            if (!resultContent && !resultImages.length && other.length) resultContent = JSON.stringify(other);
+          } else if (block.content && !isReasoningBlock(block.content)) {
             resultContent = JSON.stringify(block.content);
           }
 
-          toolResults.push({
-            role: ROLE.TOOL,
-            tool_call_id: block.tool_use_id,
-            content: resultContent
-          });
+          // Chat Completions has no tool error field. Encode failures in text
+          // unless the next translator consumes the flag natively.
+          const toolResult = { role: ROLE.TOOL, tool_call_id: block.tool_use_id, content: resultContent };
+          if (block.is_error === true) {
+            if (opts.targetFormat === FORMATS.COMMANDCODE) toolResult.is_error = true;
+            else toolResult.content = JSON.stringify({ is_error: true, content: resultContent });
+          }
+          toolResults.push(toolResult);
           // The OpenAI tool role is text-only, so a screenshot or any other image a
           // tool returned would otherwise vanish. Hand it to the model in the user
           // turn that follows the tool messages, tagged with the call it came from.
@@ -253,32 +304,26 @@ function convertClaudeMessage(msg, opts = {}) {
       }
     }
 
-    // If has tool results, return array of tool messages
+    // Some Chat endpoints require plain text as a string. Preserve distinct
+    // parts for multimodal turns, cache boundaries and downstream translators.
+    const chatTarget = !opts.targetFormat || opts.targetFormat === FORMATS.OPENAI;
+    const content = chatTarget && parts.length > 1 && parts.every(p => p.type === OPENAI_BLOCK.TEXT && !p.cache_control)
+      ? parts.map(p => p.text).join("\n") : collapseTextParts(parts, opts);
+
     if (toolResults.length > 0) {
-      if (parts.length > 0) {
-        return [...toolResults, { role: ROLE.USER, content: collapseTextParts(parts, opts) }];
-      }
+      if (parts.length > 0) toolResults.push({ role: ROLE.USER, content });
       return toolResults;
     }
 
-    // If has tool calls, return assistant message with tool_calls
     if (toolCalls.length > 0) {
       const result = { role: ROLE.ASSISTANT };
-      if (parts.length > 0) {
-        result.content = collapseTextParts(parts, opts);
-      }
+      if (parts.length > 0) result.content = content;
       result.tool_calls = toolCalls;
       return result;
     }
 
-    // Return content
-    if (parts.length > 0) {
-      return {
-        role,
-        content: collapseTextParts(parts, opts)
-      };
-    }
-    
+    if (parts.length > 0) return { role, content };
+
     // Empty content array
     if (msg.content.length === 0) {
       return { role, content: "" };
@@ -294,6 +339,7 @@ function convertToolChoice(choice) {
   if (typeof choice === "string") return choice;
   
   switch (choice.type) {
+    case "none": return "none";
     case "auto": return "auto";
     case "any": return "required";
     case "tool": return { type: OPENAI_BLOCK.FUNCTION, function: { name: choice.name } };
