@@ -13,6 +13,9 @@ import {
   opencodeInfiniteGateUrl,
   opencodeInfiniteHealthy,
   opencodeInfiniteCircuitStatus,
+  opencodeInfiniteAutoRotateEnabled,
+  opencodeInfiniteAutoRotateAttempts,
+  opencodeInfiniteRotateForLimit,
   isOpencodeInfiniteLimitText,
   recordOpencodeInfiniteLimit,
   recordOpencodeInfiniteSuccess,
@@ -74,18 +77,23 @@ async function untilAbort(signal, run) {
   }
 }
 
-// Only retry an explicit temporary overload. Never change route or identity
-// on quota errors, and leave Retry-After and the original body for the client.
+// Classify 429 responses into:
+// - "overload": transient load shedding (no Retry-After / x-should-retry: false)
+// - "free-limit": OpenCode IP/free-tier limit eligible for sidecar IP rotation
+// - "limit": quota or non-retryable 429 (record cooldown and propagate verbatim)
 async function classifyRejection(response, signal) {
   if (response?.status !== 429) return null;
-  if (retryVetoed(response)) return "limit";
+  const noRetry = response.headers?.get?.("x-should-retry")?.toLowerCase() === "false";
+  if (noRetry) return "limit";
+  const hasRetryAfter = response.headers?.has?.("retry-after");
   try {
     const copy = response.clone();
     // Abort the clone as well as the original if the error body stalls.
     const text = signal && copy.body
       ? await new Response(copy.body.pipeThrough(new TransformStream(), { signal })).text()
       : await copy.text();
-    if (isOpencodeInfiniteLimitText(text) || OPENCODE_QUOTA_RE.test(text)) return "limit";
+    if (isOpencodeInfiniteLimitText(text)) return "free-limit";
+    if (hasRetryAfter || OPENCODE_QUOTA_RE.test(text)) return "limit";
     return OPENCODE_OVERLOAD_RE.test(text) ? "overload" : "limit";
   } catch {
     return "limit";
@@ -567,13 +575,47 @@ export class OpenCodeExecutor extends BaseExecutor {
     };
     const run = () => super.execute.call(request, { ...args, credentials, proxyOptions: effectiveProxyOptions, directFetch });
 
+    const maxRotateAttempts = useInfinite && opencodeInfiniteAutoRotateEnabled()
+      ? opencodeInfiniteAutoRotateAttempts()
+      : 0;
+    let rotateAttempts = 0;
+    let lastRotatedIp = "";
+
     for (let attempt = 1; ; attempt++) {
+      local = undefined;
       const result = await untilAbort(infiniteSignal, run);
       if (local) return local; // Never count a local cooldown as another upstream failure.
       const response = result?.response;
       const rejection = await classifyRejection(response, infiniteSignal);
       checkAbort(infiniteSignal, response);
       if (response?.ok && useInfinite) recordOpencodeInfiniteSuccess();
+      if (rejection === "free-limit") {
+        if (!useInfinite || maxRotateAttempts <= 0 || rotateAttempts >= maxRotateAttempts || args.signal?.aborted) {
+          return useInfinite ? recordLimit(result) : result;
+        }
+        let rotated = null;
+        let freshIp = false;
+        while (rotateAttempts < maxRotateAttempts) {
+          rotateAttempts++;
+          args.log?.info?.("ROTATE", `OPENCODE | FreeUsageLimitError → rotating exit IP (${rotateAttempts}/${maxRotateAttempts})`);
+          rotated = await opencodeInfiniteRotateForLimit({ signal: infiniteSignal, reason: "free-limit", attempts: 1 });
+          checkAbort(infiniteSignal, response);
+          if (!rotated || rotated.ok !== true) {
+            return recordLimit(result);
+          }
+          const nextIp = typeof rotated.ip === "string" ? rotated.ip.trim() : "";
+          if (!nextIp || !lastRotatedIp || nextIp !== lastRotatedIp) {
+            if (nextIp) lastRotatedIp = nextIp;
+            freshIp = true;
+            break;
+          }
+        }
+        if (!freshIp) return recordLimit(result);
+        // Release the discarded 429 only once we are definitely retrying on the new exit IP.
+        result.response.body?.cancel?.().catch?.(() => {});
+        attempt = 0;
+        continue;
+      }
       if (rejection === "limit") return useInfinite ? recordLimit(result) : result;
       // A disconnected client should not keep the retry loop (and the free lane)
       // busy for another ~20 s.

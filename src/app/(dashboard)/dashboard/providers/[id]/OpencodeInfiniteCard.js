@@ -61,6 +61,7 @@ export default function OpencodeInfiniteCard() {
   } : state;
   const { activeMode, retry } = view;
   const locked = !view.ready || !!busy;
+  const canRotate = !!view.canRotate && !busy;
 
   return (
     <Card>
@@ -87,8 +88,8 @@ export default function OpencodeInfiniteCard() {
           <Button size="sm" variant="secondary" icon="refresh" disabled={loading || refreshing || !!busy} onClick={refresh}>
             Kiểm tra lại
           </Button>
-          <Button size="sm" variant="primary" icon="autorenew" disabled={locked} onClick={() => act("rotate")}>
-            {busy === "rotate" ? "Rotating..." : "Rotate IP"}
+          <Button size="sm" variant="primary" icon="autorenew" disabled={!canRotate} onClick={() => act("rotate")}>
+            {busy === "rotate" ? "Đang xoay..." : "Xoay IP"}
           </Button>
           <Button size="sm" variant={activeMode === "WARP" ? "primary" : "secondary"} disabled={locked} onClick={() => act("mode", { mode: "WARP" })}>
             {busy === "mode:WARP" ? "..." : "WARP"}
@@ -97,7 +98,7 @@ export default function OpencodeInfiniteCard() {
             {busy === "mode:TOR" ? "..." : "TOR"}
           </Button>
           <Button size="sm" variant="secondary" icon="restart_alt" disabled={locked} onClick={() => act("reset-circuit")}>
-            Reset Circuit
+            Đặt lại mạch
           </Button>
         </div>
       </div>

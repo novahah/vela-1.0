@@ -67,7 +67,7 @@ describe("OpenCode Infinite dashboard status", () => {
     for (const healthy of [true, false]) {
       const view = infiniteView({ ...waiting, healthy }, now);
       expect(view).toMatchObject({
-        ready: false, label: healthy ? "Đang chờ" : "Ngoại tuyến",
+        ready: false, canRotate: healthy, label: healthy ? "Đang chờ" : "Ngoại tuyến",
         retry: { at: now + 1250, iso: "2026-01-01T10:20:31.250Z" },
       });
       expect(view.retry.local).toBe(new Date(now + 2000).toLocaleString("vi-VN", { timeZoneName: "short" }));

@@ -70,27 +70,31 @@ export async function POST(request) {
     if (!opencodeInfiniteEnabled()) {
       return NextResponse.json({ ok: false, error: "OpenCode Infinite disabled" }, { status: 409 });
     }
-    const current = opencodeInfiniteCircuitStatus();
-    if (current.open) {
-      return NextResponse.json({ ok: false, error: "OpenCode Infinite đang chờ hết hạn mức.", circuit: current },
-        { status: 429, headers: { "Retry-After": String(Math.ceil(current.cooldownRemainingMs / 1000)) } });
-    }
     const body = await request.json().catch(() => ({}));
     const action = String(body?.action || "").trim();
 
-    if (action === "reset-circuit") {
-      const circuit = opencodeInfiniteResetCircuit();
-      return NextResponse.json({ ok: true, action, circuit, ...(await snapshot()) });
-    }
-
+    // Allow manual IP rotation even while a burned-IP cooldown is open, and clear
+    // the cooldown once the sidecar confirms a successful rotation.
     if (action === "rotate") {
-      const result = await opencodeInfiniteRotate("dashboard", request.signal);
+      const result = await opencodeInfiniteRotate("dashboard", request.signal, { attempts: 1 });
+      if (result?.ok !== false) opencodeInfiniteResetCircuit();
       return NextResponse.json({
         ok: result?.ok !== false,
         action,
         result,
         ...(await snapshot()),
       }, { status: result?.ok === false ? 502 : 200 });
+    }
+
+    const current = opencodeInfiniteCircuitStatus();
+    if (current.open) {
+      return NextResponse.json({ ok: false, error: "OpenCode Infinite đang chờ hết hạn mức.", circuit: current },
+        { status: 429, headers: { "Retry-After": String(Math.ceil(current.cooldownRemainingMs / 1000)) } });
+    }
+
+    if (action === "reset-circuit") {
+      const circuit = opencodeInfiniteResetCircuit();
+      return NextResponse.json({ ok: true, action, circuit, ...(await snapshot()) });
     }
 
     if (action === "mode") {

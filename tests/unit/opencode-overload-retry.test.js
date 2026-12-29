@@ -61,10 +61,13 @@ async function run(executor, log, credentials = {}) {
 describe("OpenCodeExecutor overload retry", () => {
   beforeEach(() => {
     baseExecuteMock.mockReset();
+    vi.stubEnv("OPENCODE_INFINITE", "0");
+    vi.stubEnv("OPENCODE_INFINITE_CIRCUIT_FILE", "/nonexistent/vela-overload-test.json");
     vi.useFakeTimers();
   });
 
   afterEach(() => {
+    vi.unstubAllEnvs();
     vi.useRealTimers();
   });
 
@@ -123,22 +126,127 @@ describe("OpenCodeExecutor overload retry", () => {
     expect(await result.response.text()).toBe(body);
   });
 
-  it("does not request a route change or retry when the sidecar is available and quota is exhausted", async () => {
+  it("auto-rotates exit IP on FreeUsageLimitError (even with Retry-After), keeps session, and retries", async () => {
     const sidecar = await import("../../open-sse/services/opencodeInfinite.js");
     const spies = [
       vi.spyOn(sidecar, "opencodeInfiniteEnabled").mockReturnValue(true),
       vi.spyOn(sidecar, "opencodeInfiniteGateUrl").mockReturnValue("http://localhost:12345"),
       vi.spyOn(sidecar, "opencodeInfiniteHealthy").mockResolvedValue(true),
+      vi.spyOn(sidecar, "opencodeInfiniteCircuitStatus").mockReturnValue({ open: false }),
+      vi.spyOn(sidecar, "opencodeInfiniteAutoRotateEnabled").mockReturnValue(true),
+      vi.spyOn(sidecar, "opencodeInfiniteAutoRotateAttempts").mockReturnValue(3),
     ];
     const record = vi.spyOn(sidecar, "recordOpencodeInfiniteLimit").mockReturnValue({ tripped: false });
-    const rotate = vi.spyOn(sidecar, "opencodeInfiniteRotate").mockRejectedValue(new Error("Unexpected rotation"));
+    const success = vi.spyOn(sidecar, "recordOpencodeInfiniteSuccess").mockImplementation(() => {});
+    const rotate = vi.spyOn(sidecar, "opencodeInfiniteRotateForLimit")
+      .mockResolvedValueOnce({ ok: true, ip: "2a09:bac5::2" });
     try {
-      baseExecuteMock.mockResolvedValue(upstream(429, FREE_USAGE));
-      const result = await run(new OpenCodeExecutor());
-      expect(await result.response.text()).toBe(FREE_USAGE);
-      expect(baseExecuteMock).toHaveBeenCalledTimes(1);
-      expect(record).toHaveBeenCalledTimes(1);
+      const limited = upstream(429, FREE_USAGE);
+      limited.response.headers.set("retry-after", "3928");
+      baseExecuteMock
+        .mockResolvedValueOnce(limited)
+        .mockResolvedValueOnce(upstream(200, "data: ok\n\n"));
+      const log = { info: vi.fn(), debug: vi.fn() };
+      const result = await run(new OpenCodeExecutor(), log);
+      expect(result.response.status).toBe(200);
+      expect(await result.response.text()).toBe("data: ok\n\n");
+      expect(rotate).toHaveBeenCalledTimes(1);
+      expect(baseExecuteMock).toHaveBeenCalledTimes(2);
+      expect(baseExecuteMock.mock.calls[0][0].credentials._opencodeSession)
+        .toBe(baseExecuteMock.mock.calls[1][0].credentials._opencodeSession);
+      expect(record).not.toHaveBeenCalled();
+      expect(success).toHaveBeenCalledTimes(1);
+    } finally {
+      for (const spy of [...spies, record, success, rotate]) spy.mockRestore();
+    }
+  });
+
+  it("skips auto-rotation when disabled or when rotation fails, preserving the original 429", async () => {
+    const sidecar = await import("../../open-sse/services/opencodeInfinite.js");
+    const spies = [
+      vi.spyOn(sidecar, "opencodeInfiniteEnabled").mockReturnValue(true),
+      vi.spyOn(sidecar, "opencodeInfiniteGateUrl").mockReturnValue("http://localhost:12345"),
+      vi.spyOn(sidecar, "opencodeInfiniteHealthy").mockResolvedValue(true),
+      vi.spyOn(sidecar, "opencodeInfiniteCircuitStatus").mockReturnValue({ open: false }),
+    ];
+    const autoOff = vi.spyOn(sidecar, "opencodeInfiniteAutoRotateEnabled").mockReturnValue(false);
+    const record = vi.spyOn(sidecar, "recordOpencodeInfiniteLimit").mockReturnValue({ tripped: false });
+    const rotate = vi.spyOn(sidecar, "opencodeInfiniteRotateForLimit").mockResolvedValue({ ok: false, message: "failed" });
+    try {
+      baseExecuteMock.mockResolvedValueOnce(upstream(429, FREE_USAGE));
+      const disabledResult = await run(new OpenCodeExecutor());
+      expect(await disabledResult.response.text()).toBe(FREE_USAGE);
       expect(rotate).not.toHaveBeenCalled();
+      expect(record).toHaveBeenCalledTimes(1);
+
+      autoOff.mockReturnValue(true);
+      const limited = upstream(429, FREE_USAGE);
+      limited.response.headers.set("retry-after", "3928");
+      baseExecuteMock.mockResolvedValueOnce(limited);
+      const failedRotateResult = await run(new OpenCodeExecutor());
+      expect(failedRotateResult.response.status).toBe(429);
+      expect(failedRotateResult.response.headers.get("retry-after")).toBe("3928");
+      expect(await failedRotateResult.response.text()).toBe(FREE_USAGE);
+      expect(rotate).toHaveBeenCalledTimes(1);
+      expect(record).toHaveBeenCalledTimes(2);
+    } finally {
+      for (const spy of [...spies, autoOff, record, rotate]) spy.mockRestore();
+    }
+  });
+
+  it("retries rotation when sidecar returns the same IP and stops after max attempts", async () => {
+    const sidecar = await import("../../open-sse/services/opencodeInfinite.js");
+    const spies = [
+      vi.spyOn(sidecar, "opencodeInfiniteEnabled").mockReturnValue(true),
+      vi.spyOn(sidecar, "opencodeInfiniteGateUrl").mockReturnValue("http://localhost:12345"),
+      vi.spyOn(sidecar, "opencodeInfiniteHealthy").mockResolvedValue(true),
+      vi.spyOn(sidecar, "opencodeInfiniteCircuitStatus").mockReturnValue({ open: false }),
+      vi.spyOn(sidecar, "opencodeInfiniteAutoRotateEnabled").mockReturnValue(true),
+      vi.spyOn(sidecar, "opencodeInfiniteAutoRotateAttempts").mockReturnValue(2),
+    ];
+    const record = vi.spyOn(sidecar, "recordOpencodeInfiniteLimit").mockReturnValue({ tripped: false });
+    const rotate = vi.spyOn(sidecar, "opencodeInfiniteRotateForLimit")
+      .mockResolvedValueOnce({ ok: true, ip: "2a09::1" })
+      .mockResolvedValueOnce({ ok: true, ip: "2a09::1" });
+    try {
+      baseExecuteMock
+        .mockResolvedValueOnce(upstream(429, FREE_USAGE))
+        .mockResolvedValueOnce(upstream(429, FREE_USAGE));
+      const result = await run(new OpenCodeExecutor());
+      expect(result.response.status).toBe(429);
+      expect(await result.response.text()).toBe(FREE_USAGE);
+      expect(rotate).toHaveBeenCalledTimes(2);
+      expect(baseExecuteMock).toHaveBeenCalledTimes(2);
+      expect(record).toHaveBeenCalledTimes(1);
+    } finally {
+      for (const spy of [...spies, record, rotate]) spy.mockRestore();
+    }
+  });
+
+  it("stops waiting for auto-rotation immediately when the caller aborts", async () => {
+    const sidecar = await import("../../open-sse/services/opencodeInfinite.js");
+    const spies = [
+      vi.spyOn(sidecar, "opencodeInfiniteEnabled").mockReturnValue(true),
+      vi.spyOn(sidecar, "opencodeInfiniteGateUrl").mockReturnValue("http://localhost:12345"),
+      vi.spyOn(sidecar, "opencodeInfiniteHealthy").mockResolvedValue(true),
+      vi.spyOn(sidecar, "opencodeInfiniteCircuitStatus").mockReturnValue({ open: false }),
+      vi.spyOn(sidecar, "opencodeInfiniteAutoRotateEnabled").mockReturnValue(true),
+    ];
+    const record = vi.spyOn(sidecar, "recordOpencodeInfiniteLimit").mockReturnValue({ tripped: false });
+    const rotate = vi.spyOn(sidecar, "opencodeInfiniteRotateForLimit")
+      .mockRejectedValueOnce(new DOMException("The operation was aborted.", "AbortError"));
+    try {
+      const controller = new AbortController();
+      baseExecuteMock.mockResolvedValueOnce(upstream(429, FREE_USAGE));
+      const pending = new OpenCodeExecutor().execute({
+        model: "deepseek-v4.1-flash-free",
+        body: { messages: [] },
+        signal: controller.signal,
+      }).catch(e => e.name);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(await pending).toBe("AbortError");
+      expect(record).not.toHaveBeenCalled();
+      expect(baseExecuteMock).toHaveBeenCalledTimes(1);
     } finally {
       for (const spy of [...spies, record, rotate]) spy.mockRestore();
     }
@@ -200,11 +308,14 @@ describe("OpenCodeExecutor session stability", () => {
 
   beforeEach(() => {
     baseExecuteMock.mockReset();
+    vi.stubEnv("OPENCODE_INFINITE", "0");
+    vi.stubEnv("OPENCODE_INFINITE_CIRCUIT_FILE", "/nonexistent/vela-session-test.json");
     vi.useFakeTimers();
     creds = { rawHeaders: { authorization: `Bearer test-${n++}` } };
   });
 
   afterEach(() => {
+    vi.unstubAllEnvs();
     vi.useRealTimers();
   });
 

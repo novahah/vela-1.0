@@ -1,3 +1,9 @@
+# Vela 1.1.2
+
+- Tự động xoay IP qua dịch vụ phụ trợ OpenCode Infinite (`POST /rotate?attempts=1`, dùng cơ chế single-flight tránh xoay trùng khi nhiều yêu cầu cùng gặp lỗi) và thử lại yêu cầu khi nhận `429 FreeUsageLimitError`. Chỉ ghi cooldown khi xoay IP thất bại hoặc hết lượt thử (mặc định 3 lượt qua `OPENCODE_INFINITE_AUTO_ROTATE_ATTEMPTS`, tắt bằng `OPENCODE_INFINITE_AUTO_ROTATE=0`).
+- Giữ nguyên mã phiên (`x-opencode-session`), dừng ngay khi người dùng hủy yêu cầu, chỉ hủy thân phản hồi `429` cũ sau khi đã xoay IP thành công để không làm mất thông báo gốc nếu xoay thất bại, và xóa cache sức khỏe sidecar sau mỗi lượt xoay.
+- Sửa lỗi khóa nút **Xoay IP** trên thẻ OpenCode Infinite và `POST /api/providers/opencode/infinite` khi đang chờ cooldown: nay vẫn có thể xoay IP thủ công để thoát cooldown ngay khi sidecar còn trực tuyến (tự đặt lại mạch khi xoay thành công), đồng thời vẫn giữ nguyên chặn `429` đối với `reset-circuit` khi cooldown đang mở. Việt hóa nhãn nút trên thẻ.
+
 # Vela 1.1.1
 
 - Hỗ trợ trạng thái `controlProtocol: 2` và cờ `blocked` (fail-closed) từ dịch vụ phụ trợ OpenCode Infinite `0.8.1`. Khi sidecar đang khóa đường truyền vì chưa có tuyến khả dụng, Vela giữ trạng thái **Chưa sẵn sàng** và không gửi yêu cầu qua đường truyền đang bị khóa.

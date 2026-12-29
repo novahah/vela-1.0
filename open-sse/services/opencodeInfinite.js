@@ -11,10 +11,13 @@ const TOKEN_RE = /^[0-9a-f]{64}$/;
 const HEALTH_TTL_MS = 10000;
 const DEFAULT_LIMIT_STREAK = 6;
 const DEFAULT_COOLDOWN_MS = 10 * 60 * 1000;
+const DEFAULT_AUTO_ROTATE_ATTEMPTS = 3;
+const MAX_AUTO_ROTATE_ATTEMPTS = 10;
 const MAX_DATE_MS = 8640000000000000; // ECMAScript Date range
 
 let _health = null;
 let _circuit = null;
+let _pendingRotation = null;
 
 function env(name) {
   const v = process.env[name];
@@ -278,10 +281,59 @@ export function resetOpencodeInfiniteHealthCache() {
   _health = null;
 }
 
-export async function opencodeInfiniteRotate(reason = "free-limit", signal = null) {
-  const result = await control("/rotate", { method: "POST", timeoutMs: 60000, signal });
+export function opencodeInfiniteAutoRotateEnabled() {
+  if (!opencodeInfiniteEnabled()) return false;
+  return !["0", "false", "off", "no"].includes(env("OPENCODE_INFINITE_AUTO_ROTATE").toLowerCase());
+}
+
+export function opencodeInfiniteAutoRotateAttempts() {
+  const raw = env("OPENCODE_INFINITE_AUTO_ROTATE_ATTEMPTS");
+  if (!raw) return DEFAULT_AUTO_ROTATE_ATTEMPTS;
+  if (!/^\d+$/.test(raw)) return DEFAULT_AUTO_ROTATE_ATTEMPTS;
+  return Math.min(Number(raw), MAX_AUTO_ROTATE_ATTEMPTS);
+}
+
+export async function opencodeInfiniteRotate(reason = "free-limit", signal = null, options = {}) {
+  const attempts = Number.isInteger(options?.attempts) && options.attempts > 0
+    ? Math.min(options.attempts, 15) : 0;
+  const route = attempts ? `/rotate?attempts=${attempts}` : "/rotate";
+  const timeoutMs = Number.isInteger(options?.timeoutMs) && options.timeoutMs > 0
+    ? options.timeoutMs : 60000;
+  const result = await control(route, { method: "POST", timeoutMs, signal });
+  if (result?.ok !== false) resetOpencodeInfiniteHealthCache();
   if (result?.ok === false && !result.message) result.message = `rotate failed (${reason})`;
   return result;
+}
+
+function abortError() {
+  return new DOMException("The operation was aborted.", "AbortError");
+}
+
+function raceAbort(promise, signal) {
+  if (!signal) return promise;
+  if (signal.aborted) return Promise.reject(abortError());
+  const { promise: aborted, reject } = Promise.withResolvers();
+  const onAbort = () => reject(abortError());
+  signal.addEventListener("abort", onAbort, { once: true });
+  return Promise.race([promise, aborted]).finally(() => {
+    signal.removeEventListener("abort", onAbort);
+  });
+}
+
+// Single-flight rotation shared across concurrent requests hitting FreeUsageLimitError.
+// Caller abort signals only detach the waiter instead of cancelling the rotation for peers.
+export async function opencodeInfiniteRotateForLimit({ signal = null, reason = "free-limit", attempts = 1 } = {}) {
+  if (signal?.aborted) throw abortError();
+  if (!_pendingRotation) {
+    const run = opencodeInfiniteRotate(reason, null, { attempts, timeoutMs: 30000 })
+      .catch((error) => ({ ok: false, message: error?.message || String(error) }))
+      .finally(() => {
+        resetOpencodeInfiniteHealthCache();
+        if (_pendingRotation === run) _pendingRotation = null;
+      });
+    _pendingRotation = run;
+  }
+  return raceAbort(_pendingRotation, signal);
 }
 
 export async function opencodeInfiniteNewIp(reason = "free-limit") {

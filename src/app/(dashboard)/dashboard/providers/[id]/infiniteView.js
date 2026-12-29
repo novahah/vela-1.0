@@ -44,6 +44,7 @@ export function infiniteView(snapshot, now = Date.now()) {
   const activeMode = typeof mode === "string" ? mode.toUpperCase() : "";
   const details = {
     ready,
+    canRotate: online && !blocked && !status.recovering && !status.rotating,
     activeMode: ["WARP", "TOR"].includes(activeMode) ? activeMode : "",
     limits: Number.isSafeInteger(circuit?.streak) && circuit.streak >= 0 && Number.isSafeInteger(circuit.threshold) && circuit.threshold > 0
       ? `${circuit.streak}/${circuit.threshold}` : null,

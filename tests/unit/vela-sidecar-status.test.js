@@ -115,6 +115,40 @@ describe("OpenCode Infinite readiness and rate limits", () => {
     expect(fetch).toHaveBeenCalledTimes(2);
   });
 
+  it("allows manual rotate during an open cooldown and resets the circuit on success", async () => {
+    const { recordOpencodeInfiniteLimit } = await import("open-sse/services/opencodeInfinite.js");
+    recordOpencodeInfiniteLimit(Date.now(), "120");
+    fetch.mockImplementation(async (url) => {
+      if (String(url).includes("/rotate?attempts=1")) {
+        return Response.json({ ok: true, ip: "2a09::99", message: "WARP active" });
+      }
+      return Response.json({ mode: "WARP", ok: true, ip: "2a09::99", controlProtocol: 2 });
+    });
+    const res = await POST(new Request("http://localhost/", { method: "POST", body: JSON.stringify({ action: "rotate" }) }));
+    expect(res.status).toBe(200);
+    const data = await res.json();
+    expect(data).toMatchObject({ ok: true, ready: true, circuit: { open: false, streak: 0 } });
+  });
+
+  it("deduplicates concurrent auto-rotations via single-flight and detaches aborted waiters", async () => {
+    const { opencodeInfiniteRotateForLimit } = await import("open-sse/services/opencodeInfinite.js");
+    let calls = 0;
+    const gate = Promise.withResolvers();
+    fetch.mockImplementation(async () => {
+      calls++;
+      await gate.promise;
+      return Response.json({ ok: true, ip: "2a09::42" });
+    });
+    const ac = new AbortController();
+    const first = opencodeInfiniteRotateForLimit({ signal: ac.signal });
+    const second = opencodeInfiniteRotateForLimit({});
+    ac.abort();
+    await expect(first).rejects.toMatchObject({ name: "AbortError" });
+    gate.resolve();
+    expect(await second).toMatchObject({ ok: true, ip: "2a09::42" });
+    expect(calls).toBe(1);
+  });
+
   it("surfaces blocked fail-closed status and controlProtocol 2 safely", async () => {
     fetch.mockResolvedValueOnce(Response.json({ mode: "AUTO", blocked: true, controlProtocol: 2 }));
     expect(await (await GET()).json()).toMatchObject({

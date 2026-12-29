@@ -1,4 +1,4 @@
-# Vela 1.1.1
+# Vela 1.1.2
 
 ## English
 
@@ -28,7 +28,7 @@ Mỗi nhà cung cấp tự quy định hạn mức miễn phí. Một số nơi 
 - Nếu thẻ khác đã lưu trước, chọn **Tải bản mới để so sánh**. Bản nháp vẫn còn trên trang. **Bỏ thay đổi** để dùng bản đã lưu hoặc lưu và xác nhận thay thế bản mới nhất. Không đóng thẻ nếu muốn giữ nội dung chưa lưu.
 - Khi bật, Vela gắn quy tắc vào từng yêu cầu chat, kể cả khi dùng hồ sơ, kỹ năng, bí danh hoặc chuyển mô hình trong nhóm. Nếu không gắn được chỉ dẫn, Vela trả lỗi trước khi gửi. Ruler khác với ghi chú dùng lại trong Hồ sơ trợ lý.
 - Quy tắc được gửi cho nhà cung cấp. Không nhập khóa hay mật khẩu. Đây là chỉ dẫn cho mô hình, không phải cơ chế bảo đảm câu trả lời tuân thủ. Không áp dụng cho embedding hoặc các API tạo tệp đa phương tiện riêng.
-- **Kết nối AI → OpenCode Free → Kết nối → OpenCode Infinite**: tìm “OpenCode Inf” để mở thẻ dịch vụ phụ trợ (chỉ tích hợp cho Vela, hỗ trợ sidecar `0.8.1` / `controlProtocol: 2` và trạng thái khóa fail-closed `blocked`). Nếu thấy **Chưa cấu hình**, **Đã tắt**, **Chưa sẵn sàng** hoặc **Ngoại tuyến**, kiểm tra dịch vụ rồi chọn **Kiểm tra lại**. Gói Vela không cài kèm dịch vụ này. Khi đã chọn Infinite, Vela không tự chuyển sang gửi trực tiếp nếu mất kết nối.
+- **Kết nối AI → OpenCode Free → Kết nối → OpenCode Infinite**: tìm “OpenCode Inf” để mở thẻ dịch vụ phụ trợ (chỉ tích hợp cho Vela, hỗ trợ sidecar `0.8.1` / `controlProtocol: 2` và trạng thái khóa fail-closed `blocked`). Khi gặp `429 FreeUsageLimitError`, Vela tự xoay IP theo cơ chế single-flight và thử lại tối đa 3 lượt (`OPENCODE_INFINITE_AUTO_ROTATE=0` để tắt, `OPENCODE_INFINITE_AUTO_ROTATE_ATTEMPTS` để chỉnh). Khi đang chờ cooldown, nút **Xoay IP** vẫn dùng được nếu sidecar còn trực tuyến. Gói Vela không cài kèm dịch vụ này và không tự gửi trực tiếp nếu mất kết nối.
 - **Đang chờ**: xem thời điểm thử lại sớm nhất và đồng hồ đếm ngược. Khi hết giờ, thẻ chỉ cập nhật trạng thái, không tự gửi lại câu hỏi. **Đã kết nối** không bảo đảm từng mô hình còn hạn mức.
 - **Trò chuyện trên web**: liên kết trang chính thức tách biệt với API. Chọn đúng giao thức Chat, Responses hoặc Anthropic Messages khi thêm API. Gói web không thay cho quyền truy cập API. Đọc được danh mục không có nghĩa là mọi mô hình đều dùng được.
 - **Mô hình**: bật ít nhất một kết nối, kiểm tra tên đầy đủ rồi chọn **Kiểm tra** ở đúng dòng. Thao tác có thể dùng hạn mức. Nếu tiền tố trùng dịch vụ có sẵn hoặc không hợp lệ, Vela dùng ID dịch vụ thay thế khi sao chép và kiểm tra.
