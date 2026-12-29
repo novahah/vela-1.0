@@ -233,8 +233,12 @@ async function control(route, { method = "GET", body, timeoutMs = 300000, signal
 async function readStatus() {
   const status = await control("/status", { timeoutMs: 1500 });
   if (status.ok === false) return status;
-  if (status.healthy === false || status.ready === false || status.recovering || status.rotating) {
-    return { ok: false, message: "OpenCode Infinite chưa sẵn sàng. Hãy kiểm tra lại sau." };
+  if (status.healthy === false || status.ready === false || status.recovering || status.rotating || status.blocked === true) {
+    return {
+      ok: false,
+      ...(status.blocked === true ? { blocked: true } : {}),
+      message: "OpenCode Infinite chưa sẵn sàng. Hãy kiểm tra lại sau.",
+    };
   }
   if (!(typeof status.mode === "string" && status.mode.trim()) && !status.control) {
     return { ok: false, message: "Invalid OpenCode Infinite status" };

@@ -28,6 +28,9 @@ describe("OpenCode Infinite dashboard status", () => {
       expect(failure(enabled, "OpenCode Infinite not configured")).toMatchObject({ ready: false, label: "Chưa cấu hình" });
     }
     expect(failure(true, "OpenCode Infinite chưa sẵn sàng. Hãy kiểm tra lại sau.").label).toBe("Chưa sẵn sàng");
+    expect(infiniteView({
+      enabled: true, ready: false, healthy: false, status: { ok: false, blocked: true }, circuit: { open: false },
+    })).toMatchObject({ ready: false, label: "Chưa sẵn sàng", message: expect.stringContaining("fail-closed") });
     expect(failure(true, "Sidecar unreachable").label).toBe("Ngoại tuyến");
   });
 

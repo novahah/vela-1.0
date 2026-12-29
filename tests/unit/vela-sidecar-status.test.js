@@ -108,10 +108,21 @@ describe("OpenCode Infinite readiness and rate limits", () => {
     vi.setSystemTime(now + 12000);
     expect(await (await GET()).json()).toMatchObject({ ready: true, circuit: { open: false, streak: 0 } });
   });
-  it.each([{ ready: false }, { healthy: false }, { recovering: true }, { rotating: true }])("does not treat %j as ready or cache failure after recovery", async state => {
+  it.each([{ ready: false }, { healthy: false }, { recovering: true }, { rotating: true }, { blocked: true }])("does not treat %j as ready or cache failure after recovery", async state => {
     fetch.mockResolvedValueOnce(Response.json({ mode: "DIRECT", ...state }));
     expect(await opencodeInfiniteHealthy()).toBe(false);
     expect(await opencodeInfiniteHealthy()).toBe(true);
     expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("surfaces blocked fail-closed status and controlProtocol 2 safely", async () => {
+    fetch.mockResolvedValueOnce(Response.json({ mode: "AUTO", blocked: true, controlProtocol: 2 }));
+    expect(await (await GET()).json()).toMatchObject({
+      enabled: true, healthy: false, ready: false, status: { ok: false, blocked: true },
+    });
+    fetch.mockResolvedValueOnce(Response.json({ mode: "WARP", blocked: false, controlProtocol: 2 }));
+    expect(await (await GET()).json()).toMatchObject({
+      enabled: true, healthy: true, ready: true, status: { ok: true, blocked: false, controlProtocol: 2 },
+    });
   });
 });

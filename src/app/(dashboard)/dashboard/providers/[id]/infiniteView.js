@@ -36,9 +36,10 @@ export function infiniteView(snapshot, now = Date.now()) {
 
   const { status, circuit } = snapshot;
   const online = snapshot.healthy === true && status?.ok === true;
-  const offline = !online && reason !== "OpenCode Infinite chưa sẵn sàng. Hãy kiểm tra lại sau.";
+  const blocked = status?.blocked === true;
+  const offline = !online && !blocked && reason !== "OpenCode Infinite chưa sẵn sàng. Hãy kiểm tra lại sau.";
   const waiting = circuit?.open === true;
-  const ready = online && snapshot.ready === true && circuit?.open === false && !status.recovering && !status.rotating;
+  const ready = online && snapshot.ready === true && circuit?.open === false && !status.recovering && !status.rotating && !blocked;
   const mode = status?.active || status?.mode;
   const activeMode = typeof mode === "string" ? mode.toUpperCase() : "";
   const details = {
@@ -57,6 +58,10 @@ export function infiniteView(snapshot, now = Date.now()) {
   if (offline) return {
     ...details, variant: "error", label: "Ngoại tuyến",
     message: "Không kết nối được với dịch vụ phụ trợ. Vela không tự chuyển sang gửi trực tiếp.",
+  };
+  if (blocked) return {
+    ...details, variant: "warning", label: "Chưa sẵn sàng",
+    message: "Dịch vụ phụ trợ đang khóa đường truyền (fail-closed) vì chưa có tuyến kết nối khả dụng.",
   };
   if (!ready) return {
     ...details, variant: "warning", label: "Chưa sẵn sàng",

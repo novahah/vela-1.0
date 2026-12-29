@@ -1,3 +1,9 @@
+# Vela 1.1.1
+
+- Hỗ trợ trạng thái `controlProtocol: 2` và cờ `blocked` (fail-closed) từ dịch vụ phụ trợ OpenCode Infinite `0.8.1`. Khi sidecar đang khóa đường truyền vì chưa có tuyến khả dụng, Vela giữ trạng thái **Chưa sẵn sàng** và không gửi yêu cầu qua đường truyền đang bị khóa.
+- Ghi rõ OpenCode Infinite là dịch vụ phụ trợ loopback tích hợp cho Vela; gói Vela không cài kèm binary sidecar.
+- Bao gồm toàn bộ thay đổi từ 1.0.4 đến 1.1.0 chưa phát hành trên GitHub.
+
 # Vela 1.1.0
 
 - Tìm theo tên, tiền tố hoặc trạng thái trên trang Kết nối AI. Đếm kết nối đang bật, báo riêng kết quả hỗn hợp, lỗi và chưa kiểm tra. Phân biệt kết quả API với phiên Web và OpenCode Infinite.

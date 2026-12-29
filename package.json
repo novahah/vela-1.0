@@ -1,6 +1,6 @@
 {
   "name": "vela-app",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Vela — Cổng AI cá nhân với hồ sơ trợ lý riêng cho từng mô hình.",
   "private": true,
   "engines": {

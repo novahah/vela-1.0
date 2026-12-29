@@ -38,11 +38,19 @@ async function snapshot() {
           proxy: status.proxy || null,
           rotating: Boolean(status.rotating),
           recovering: Boolean(status.recovering),
+          blocked: Boolean(status.blocked),
+          controlProtocol: Number.isSafeInteger(status.controlProtocol) && status.controlProtocol > 0
+            ? status.controlProtocol
+            : null,
           burned: Number(status.burned || 0),
           message: status.message || null,
           routes: status.routes || {},
         }
-      : { ok: false, message: status?.message || "Sidecar unreachable" },
+      : {
+          ok: false,
+          ...(status?.blocked === true ? { blocked: true } : {}),
+          message: status?.message || "Sidecar unreachable",
+        },
   };
 }
 
