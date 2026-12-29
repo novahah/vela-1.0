@@ -100,13 +100,14 @@ async function classifyRejection(response, signal) {
   }
 }
 
-function recordLimit(result) {
+function recordLimit(result, { ignoreRetryAfter = false } = {}) {
   const { response } = result;
   const now = Date.now();
-  const retryAfter = response.headers.get("retry-after");
+  const rawRetryAfter = response.headers.get("retry-after");
+  const retryAfter = ignoreRetryAfter ? null : rawRetryAfter;
   const limit = recordOpencodeInfiniteLimit(now, retryAfter);
   // The triggering request should see the same cooldown as the next one.
-  if (retryAfter !== null || !limit?.tripped || limit.cooldownUntil <= now) return result;
+  if (rawRetryAfter !== null || !limit?.tripped || limit.cooldownUntil <= now) return result;
   if (response.bodyUsed || response.body?.locked) return result;
   const headers = new Headers(response.headers);
   headers.set("Retry-After", String(Math.ceil((limit.cooldownUntil - now) / 1000)));
@@ -591,7 +592,7 @@ export class OpenCodeExecutor extends BaseExecutor {
       if (response?.ok && useInfinite) recordOpencodeInfiniteSuccess();
       if (rejection === "free-limit") {
         if (!useInfinite || maxRotateAttempts <= 0 || rotateAttempts >= maxRotateAttempts || args.signal?.aborted) {
-          return useInfinite ? recordLimit(result) : result;
+          return useInfinite ? recordLimit(result, { ignoreRetryAfter: true }) : result;
         }
         let rotated = null;
         let freshIp = false;
@@ -601,7 +602,7 @@ export class OpenCodeExecutor extends BaseExecutor {
           rotated = await opencodeInfiniteRotateForLimit({ signal: infiniteSignal, reason: "free-limit", attempts: 1 });
           checkAbort(infiniteSignal, response);
           if (!rotated || rotated.ok !== true) {
-            return recordLimit(result);
+            return recordLimit(result, { ignoreRetryAfter: true });
           }
           const nextIp = typeof rotated.ip === "string" ? rotated.ip.trim() : "";
           if (!nextIp || !lastRotatedIp || nextIp !== lastRotatedIp) {
@@ -610,7 +611,7 @@ export class OpenCodeExecutor extends BaseExecutor {
             break;
           }
         }
-        if (!freshIp) return recordLimit(result);
+        if (!freshIp) return recordLimit(result, { ignoreRetryAfter: true });
         // Release the discarded 429 only once we are definitely retrying on the new exit IP.
         result.response.body?.cancel?.().catch?.(() => {});
         attempt = 0;

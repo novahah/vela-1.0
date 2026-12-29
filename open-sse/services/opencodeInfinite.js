@@ -367,6 +367,11 @@ export function isOpencodeInfiniteLimitText(text) {
     t.includes("freeusagelimiterror") ||
     t.includes("free usage limit") ||
     t.includes("free-limit") ||
-    t.includes("ratelimitexceeded")
+    t.includes("ratelimitexceeded") ||
+    t.includes("rate_limit_exceeded") ||
+    t.includes("rate limit exceeded") ||
+    t.includes("too many requests") ||
+    t.includes("free tier") ||
+    t.includes("usage limit")
   );
 }
