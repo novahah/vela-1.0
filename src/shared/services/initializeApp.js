@@ -2,7 +2,7 @@ import { fileURLToPath } from "url";
 import { dirname, join } from "path";
 import { existsSync } from "fs";
 import { cleanupProviderConnections, getSettings, updateSettings, getApiKeys } from "@/lib/localDb";
-import { getMitmStatus, startMitm, loadEncryptedPassword, initDbHooks, restoreToolDNS, removeAllDNSEntriesSync } from "@/mitm/manager";
+import { getMitmStatus, startMitm, loadEncryptedPassword, isSudoPasswordRequired, initDbHooks, restoreToolDNS, removeAllDNSEntriesSync } from "@/mitm/manager";
 import { syncToJson as syncMitmAliasCache } from "@/lib/mitmAliasCache";
 import { killAllBridges } from "@/lib/mcp/stdioSseBridge";
 
@@ -95,7 +95,7 @@ async function autoStartMitm(settings) {
     if (mitmStatus.running) return;
 
     const password = await loadEncryptedPassword();
-    if (!password && process.platform !== "win32") {
+    if (!password && process.platform !== "win32" && isSudoPasswordRequired()) {
       console.log("[InitApp] MITM was enabled but no saved password found, skipping auto-start");
       return;
     }

@@ -101,12 +101,20 @@ describe("OpenCode Infinite readiness and rate limits", () => {
     recordOpencodeInfiniteSuccess();
     const data = await (await GET()).json();
     expect(data).toMatchObject({ healthy: true, ready: false, circuit: { open: true, cooldownRemainingMs: 12000 } });
-    const reset = await POST(new Request("http://localhost/", { method: "POST", body: JSON.stringify({ action: "reset-circuit" }) }));
-    expect(reset.status).toBe(429);
-    expect(reset.headers.get("retry-after")).toBe("12");
+    const modeRes = await POST(new Request("http://localhost/", { method: "POST", body: JSON.stringify({ action: "mode", mode: "TOR" }) }));
+    expect(modeRes.status).toBe(429);
+    expect(modeRes.headers.get("retry-after")).toBe("12");
     expect(fetch).toHaveBeenCalledTimes(1);
     vi.setSystemTime(now + 12000);
     expect(await (await GET()).json()).toMatchObject({ ready: true, circuit: { open: false, streak: 0 } });
+  });
+
+  it("allows reset-circuit during an open cooldown and clears the circuit", async () => {
+    const { recordOpencodeInfiniteLimit } = await import("open-sse/services/opencodeInfinite.js");
+    recordOpencodeInfiniteLimit(Date.now(), "120");
+    const reset = await POST(new Request("http://localhost/", { method: "POST", body: JSON.stringify({ action: "reset-circuit" }) }));
+    expect(reset.status).toBe(200);
+    expect(await reset.json()).toMatchObject({ ok: true, action: "reset-circuit", ready: true, circuit: { open: false, streak: 0 } });
   });
   it.each([{ ready: false }, { healthy: false }, { recovering: true }, { rotating: true }, { blocked: true }])("does not treat %j as ready or cache failure after recovery", async state => {
     fetch.mockResolvedValueOnce(Response.json({ mode: "DIRECT", ...state }));

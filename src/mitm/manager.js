@@ -429,7 +429,7 @@ async function scheduleMitmRestart(apiKey) {
       return;
     }
     const password = getCachedPassword() || await loadEncryptedPassword();
-    if (!password && !IS_WIN) {
+    if (!password && !IS_WIN && isSudoPasswordRequired()) {
       err("No cached password, cannot auto-restart");
       mitmIsRestarting = false;
       return;
@@ -631,12 +631,19 @@ async function startServer(apiKey, sudoPassword, forceKillPort443 = false) {
       shellQuoteSingle(process.execPath),
       shellQuoteSingle(effectiveServerPath),
     ].join(" ");
-    serverProcess = spawn(
-      "sudo", ["-S", "-E", "sh", "-c", inlineCmd],
-      { detached: false, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] }
-    );
-    serverProcess.stdin.write(`${sudoPassword}\n`);
-    serverProcess.stdin.end();
+    if (!sudoPassword && !isSudoPasswordRequired()) {
+      serverProcess = spawn(
+        "sudo", ["-n", "-E", "sh", "-c", inlineCmd],
+        { detached: false, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] }
+      );
+    } else {
+      serverProcess = spawn(
+        "sudo", ["-S", "-E", "sh", "-c", inlineCmd],
+        { detached: false, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] }
+      );
+      serverProcess.stdin.write(`${sudoPassword || ""}\n`);
+      serverProcess.stdin.end();
+    }
   } else {
     // Docker/minimal images: no sudo — same as Windows-style direct spawn
     serverProcess = spawn(process.execPath, [effectiveServerPath], {

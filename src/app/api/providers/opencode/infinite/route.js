@@ -86,15 +86,15 @@ export async function POST(request) {
       }, { status: result?.ok === false ? 502 : 200 });
     }
 
+    if (action === "reset-circuit") {
+      const circuit = opencodeInfiniteResetCircuit();
+      return NextResponse.json({ ok: true, action, circuit, ...(await snapshot()) });
+    }
+
     const current = opencodeInfiniteCircuitStatus();
     if (current.open) {
       return NextResponse.json({ ok: false, error: "OpenCode Infinite đang chờ hết hạn mức.", circuit: current },
         { status: 429, headers: { "Retry-After": String(Math.ceil(current.cooldownRemainingMs / 1000)) } });
-    }
-
-    if (action === "reset-circuit") {
-      const circuit = opencodeInfiniteResetCircuit();
-      return NextResponse.json({ ok: true, action, circuit, ...(await snapshot()) });
     }
 
     if (action === "mode") {

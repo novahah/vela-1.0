@@ -27,19 +27,21 @@ export async function PUT(request) {
       return NextResponse.json({ error: "tool and mappings required" }, { status: 400 });
     }
 
-    // Check if DNS is enabled for this tool
-    const status = await getMitmStatus();
-    if (!status.dnsStatus || !status.dnsStatus[tool]) {
-      return NextResponse.json(
-        { error: `DNS must be enabled for ${tool} before editing model mappings` },
-        { status: 403 }
-      );
-    }
-
     const filtered = {};
     for (const [alias, model] of Object.entries(mappings)) {
       if (model && model.trim()) {
         filtered[alias] = model.trim();
+      }
+    }
+
+    // Allow clearing stale mappings even when DNS is disabled; require DNS for active mappings
+    if (Object.keys(filtered).length > 0) {
+      const status = await getMitmStatus();
+      if (!status.dnsStatus || !status.dnsStatus[tool]) {
+        return NextResponse.json(
+          { error: `DNS must be enabled for ${tool} before editing model mappings` },
+          { status: 403 }
+        );
       }
     }
 

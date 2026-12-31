@@ -1,6 +1,7 @@
 const fs = require("fs");
 const crypto = require("crypto");
-const { exec } = require("child_process");
+const path = require("path");
+const { exec, execSync } = require("child_process");
 const { execWithPassword, isSudoAvailable } = require("../dns/dnsConfig.js");
 const { runElevatedPowerShell, quotePs } = require("../winElevated.js");
 const { log, err } = require("../logger");
@@ -18,7 +19,21 @@ const LINUX_CERT_PATHS = [
   { dir: "/etc/pki/trust/anchors", cmd: "update-ca-certificates" }
 ];
 
+function commandExists(cmd) {
+  try {
+    execSync(`command -v ${cmd}`, { stdio: "ignore", windowsHide: true });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function getLinuxCertConfig() {
+  for (const config of LINUX_CERT_PATHS) {
+    if (fs.existsSync(config.dir) && commandExists(config.cmd)) {
+      return config;
+    }
+  }
   for (const config of LINUX_CERT_PATHS) {
     if (fs.existsSync(config.dir)) {
       return config;
@@ -42,7 +57,7 @@ function getCertFingerprint(certPath) {
 async function checkCertInstalled(certPath) {
   if (IS_WIN) return checkCertInstalledWindows(certPath);
   if (IS_MAC) return checkCertInstalledMac(certPath);
-  return checkCertInstalledLinux();
+  return checkCertInstalledLinux(certPath);
 }
 
 function checkCertInstalledMac(certPath) {
@@ -173,10 +188,30 @@ async function uninstallCertWindows() {
   }
 }
 
-function checkCertInstalledLinux() {
+function checkCertInstalledLinux(certPath) {
   const config = getLinuxCertConfig();
   const certFile = `${config.dir}/vela-root-ca.crt`;
-  return Promise.resolve(fs.existsSync(certFile));
+  if (!certPath) return Promise.resolve(fs.existsSync(certFile));
+  try {
+    const targetFp = getCertFingerprint(certPath);
+    if (fs.existsSync(certFile) && getCertFingerprint(certFile) === targetFp) {
+      return Promise.resolve(true);
+    }
+    if (fs.existsSync(config.dir)) {
+      for (const entry of fs.readdirSync(config.dir)) {
+        if (!/\.(crt|pem)$/i.test(entry)) continue;
+        const candidate = path.join(config.dir, entry);
+        try {
+          if (fs.statSync(candidate).isFile() && getCertFingerprint(candidate) === targetFp) {
+            return Promise.resolve(true);
+          }
+        } catch { /* skip unreadable file */ }
+      }
+    }
+    return Promise.resolve(false);
+  } catch {
+    return Promise.resolve(false);
+  }
 }
 
 async function updateNssDatabases(certPath, action = 'add') {
